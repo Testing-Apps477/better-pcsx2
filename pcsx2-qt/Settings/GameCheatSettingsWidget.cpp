@@ -164,15 +164,34 @@ void GameCheatSettingsWidget::onLoadCheatFileClicked()
 	if (path.isEmpty())
 		return;
 
+	bool replace = false;
+	if (m_model->rowCount() > 0)
+	{
+		QMessageBox mbox(QtUtils::GetRootWidget(this));
+		mbox.setWindowTitle(tr("Load Cheat File"));
+		mbox.setIcon(QMessageBox::Question);
+		mbox.setText(tr("Do you want to add these cheats to the current ones, or replace all of them? Cheats with the same name are always replaced. The old files stay in the cheats folder as a backup."));
+		const QPushButton* add_button = mbox.addButton(tr("Add"), QMessageBox::AcceptRole);
+		const QPushButton* replace_button = mbox.addButton(tr("Replace"), QMessageBox::AcceptRole);
+		mbox.addButton(QMessageBox::Cancel);
+		mbox.exec();
+		if (mbox.clickedButton() != add_button && mbox.clickedButton() != replace_button)
+			return;
+		replace = (mbox.clickedButton() == replace_button);
+	}
+
 	Error error;
 	u32 num_cheats = 0;
-	if (!Patch::ImportCheatFile(QDir::toNativeSeparators(path).toStdString(), dialog()->getSerial(), dialog()->getDiscCRC(), &num_cheats, &error))
+	if (!Patch::ImportCheatFile(QDir::toNativeSeparators(path).toStdString(), dialog()->getSerial(), dialog()->getDiscCRC(), replace,
+			*dialog()->getSettingsInterface(), &num_cheats, &error))
 	{
 		QMessageBox::critical(
 			QtUtils::GetRootWidget(this), tr("Load Cheat File"), QString::fromStdString(error.GetDescription()));
 		return;
 	}
 
+	// Cheats in the file could have been hidden in the quick menu before.
+	dialog()->getSettingsInterface()->Save();
 	onReloadClicked();
 	QMessageBox::information(QtUtils::GetRootWidget(this), tr("Load Cheat File"),
 		tr("%n cheat(s) loaded. Tick the ones that you want to use.", nullptr, static_cast<int>(num_cheats)));
@@ -198,9 +217,29 @@ void GameCheatSettingsWidget::onCheatListContextMenuRequested(const QPoint& pos)
 	up_action->setEnabled(moveCheat(name, -1, true));
 	down_action->setEnabled(moveCheat(name, 1, true));
 
+	menu.addSeparator();
+	const QAction* remove_action = menu.addAction(tr("Remove..."));
+
 	const QAction* action = menu.exec(m_ui.cheatList->viewport()->mapToGlobal(pos));
 	if (!action)
 		return;
+
+	if (action == remove_action)
+	{
+		if (QMessageBox::question(QtUtils::GetRootWidget(this), tr("Remove Cheat"),
+				tr("Remove \"%1\" for good? It gets deleted from the cheat file, and has to be loaded again if you want it back.")
+					.arg(QString::fromStdString(name))) != QMessageBox::Yes)
+		{
+			return;
+		}
+
+		Error error;
+		if (!Patch::RemoveCheat(name, dialog()->getSerial(), dialog()->getDiscCRC(), m_ui.allCRCsCheckbox->isChecked(), *si, &error))
+			QMessageBox::critical(QtUtils::GetRootWidget(this), tr("Remove Cheat"), QString::fromStdString(error.GetDescription()));
+		saveAndRefreshList();
+		g_emu_thread->reloadPatches();
+		return;
+	}
 
 	if (action == favorite_action)
 		Patch::SetCheatFavorite(*si, name, !favorite);
