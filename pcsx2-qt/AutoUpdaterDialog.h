@@ -27,8 +27,6 @@ public:
 	~AutoUpdaterDialog();
 
 	static bool isSupported();
-	static QStringList getTagList();
-	static std::string getDefaultTag();
 	static QString getCurrentVersion();
 	static QString getCurrentVersionDate();
 	static QString getCurrentVersionLocalDate();
@@ -52,7 +50,6 @@ private:
 	bool ensureHttpReady();
 
 	void checkIfUpdateNeeded();
-	QString getCurrentUpdateTag() const;
 
 	void getLatestReleaseComplete(s32 status_code, std::vector<u8> data);
 
@@ -70,6 +67,7 @@ private:
 	std::unique_ptr<HTTPDownloader> m_http;
 	QTimer* m_http_poll_timer = nullptr;
 	QString m_latest_version;
+	QString m_release_notes;
 	QDateTime m_latest_version_timestamp;
 	QString m_download_url;
 	int m_download_size = 0;

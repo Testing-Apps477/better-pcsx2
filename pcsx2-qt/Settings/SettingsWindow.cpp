@@ -71,6 +71,7 @@ void SettingsWindow::setupUi(const GameList::Entry* game)
 	const bool show_advanced_settings = QtHost::ShouldShowAdvancedSettings();
 
 	m_ui.setupUi(this);
+	QtUtils::FitWindowToScreen(this, g_main_window);
 	setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
 
 	if (isPerGameSettings())

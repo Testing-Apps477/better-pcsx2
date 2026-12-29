@@ -28,6 +28,7 @@
 
 #include "pcsx2/Config.h"
 #include "pcsx2/Host.h"
+#include "pcsx2/SoundEffect.h"
 
 #include "QtHost.h"
 #include "QtUtils.h"
@@ -1375,11 +1376,7 @@ namespace SettingWidgetBinder
 		{
 			QObject::connect(preview_button, &QAbstractButton::clicked, preview_button, [widget, default_value = std::move(default_value)]() {
 				const QByteArray path = widget->text().toUtf8();
-				Common::PlaySoundAsync(
-					(path.isEmpty()
-						? default_value
-						: path.constData()).c_str()
-				);
+				SoundEffect::Play(path.isEmpty() ? default_value : path.toStdString());
 			});
 		}
 		if (reset_button)

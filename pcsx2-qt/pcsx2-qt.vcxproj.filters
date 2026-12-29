@@ -82,6 +82,9 @@
     <ClCompile Include="Settings\InputBindingWidget.cpp">
       <Filter>Settings</Filter>
     </ClCompile>
+    <ClCompile Include="Settings\HotkeyCaptureDialog.cpp">
+      <Filter>Settings</Filter>
+    </ClCompile>
     <ClCompile Include="Settings\HotkeySettingsWidget.cpp">
       <Filter>Settings</Filter>
     </ClCompile>
@@ -338,6 +341,9 @@
       <Filter>Settings</Filter>
     </QtMoc>
     <QtMoc Include="Settings\GameFixSettingsWidget.h">
+      <Filter>Settings</Filter>
+    </QtMoc>
+    <QtMoc Include="Settings\HotkeyCaptureDialog.h">
       <Filter>Settings</Filter>
     </QtMoc>
     <QtMoc Include="Settings\HotkeySettingsWidget.h">

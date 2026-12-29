@@ -132,6 +132,8 @@ target_sources(pcsx2-qt PRIVATE
 	Settings/GraphicsSoftwareRenderingSettingsTab.ui
 	Settings/GraphicsTextureReplacementSettingsTab.ui
 	Settings/GraphicsUpscalingFixesSettingsTab.ui
+	Settings/HotkeyCaptureDialog.cpp
+	Settings/HotkeyCaptureDialog.h
 	Settings/HotkeySettingsWidget.cpp
 	Settings/HotkeySettingsWidget.h
 	Settings/InputBindingDialog.cpp

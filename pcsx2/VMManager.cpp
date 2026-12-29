@@ -64,7 +64,9 @@
 
 #include <atomic>
 #include <mutex>
+#include <algorithm>
 #include <sstream>
+#include <tuple>
 #include <common/RedtapeWilCom.h>
 
 #ifdef _WIN32
@@ -129,6 +131,7 @@ namespace VMManager
 	static void LoadCoreSettings(SettingsInterface& si);
 	static void ApplyCoreSettings();
 	static void LoadInputBindings(SettingsInterface& si, std::unique_lock<std::mutex>& lock);
+	static std::string GetInputProfileForConnectedController();
 	static bool HasAnyBindingsForPad(const SettingsInterface& si, u32 port);
 	static void WarnAboutUnconfiguredController();
 	static void UpdateInhibitScreensaver(bool allow);
@@ -986,6 +989,60 @@ std::string VMManager::GetSerialForGameSettings()
 	return s_elf_override.empty() ? std::string(s_disc_serial) : std::string();
 }
 
+std::string VMManager::GetControllerProfileKey(const std::string_view device_name)
+{
+	std::string key(StringUtil::StripWhitespace(device_name));
+	for (char& ch : key)
+	{
+		if (ch == '=' || ch == ';' || ch == '#' || ch == '[' || ch == ']' || ch == '\n' || ch == '\r')
+			ch = '_';
+	}
+	return key;
+}
+
+std::string VMManager::GetInputProfileForConnectedController()
+{
+	// Has to be before the lock, the sources lock the settings themselves.
+	const std::vector<std::pair<std::string, std::string>> devices(InputManager::EnumerateDevices());
+
+	auto lock = Host::GetSettingsLock();
+	const SettingsInterface* si = Host::Internal::GetBaseSettingsLayer();
+	for (const auto& [identifier, device_name] : devices)
+	{
+		std::string profile(si->GetStringValue(CONTROLLER_PROFILES_SECTION, GetControllerProfileKey(device_name).c_str()));
+		if (!profile.empty() && FileSystem::FileExists(GetInputProfilePath(profile).c_str()))
+			return profile;
+	}
+
+	return {};
+}
+
+void VMManager::UpdateControllerInputProfile()
+{
+	if (!HasValidVM())
+		return;
+
+	// Profiles which were set for the game itself stay.
+	std::string game_profile;
+	{
+		auto lock = Host::GetSettingsLock();
+		if (s_game_settings_interface)
+			s_game_settings_interface->GetStringValue("EmuCore", "InputProfileName", &game_profile);
+	}
+	if (!game_profile.empty())
+		return;
+
+	const std::string profile(GetInputProfileForConnectedController());
+	if (profile == s_input_profile_name)
+		return;
+
+	ReloadGameSettings();
+	Host::AddIconOSDMessage("ControllerProfile", ICON_FA_GAMEPAD,
+		profile.empty() ? TRANSLATE_STR("VMManager", "Using the shared controller settings.") :
+						  fmt::format(TRANSLATE_FS("VMManager", "Using the controller profile '{}'."), profile),
+		Host::OSD_INFO_DURATION);
+}
+
 bool VMManager::UpdateGameSettingsLayer()
 {
 	std::unique_ptr<INISettingsInterface> new_interface;
@@ -1017,6 +1074,9 @@ bool VMManager::UpdateGameSettingsLayer()
 	std::string input_profile_name;
 	if (new_interface)
 		new_interface->GetStringValue("EmuCore", "InputProfileName", &input_profile_name);
+
+	if (input_profile_name.empty())
+		input_profile_name = GetInputProfileForConnectedController();
 
 	if (!s_game_settings_interface && !new_interface && s_input_profile_name == input_profile_name)
 		return false;
@@ -1164,6 +1224,9 @@ void VMManager::UpdateDiscDetails(bool booting)
 	Console.WriteLn(Color_StrongGreen, fmt::format("  Serial: {}", s_disc_serial));
 	Console.WriteLn(Color_StrongGreen, fmt::format("  Version: {}", s_disc_version));
 	Console.WriteLn(Color_StrongGreen, fmt::format("  CRC: {:08X}", s_disc_crc));
+
+	// Start with the slot that was used last. Not when loading a state, because the game doesn't change then.
+	SaveStateSelectorUI::SelectLatestSlot();
 
 	UpdateGameSettingsLayer();
 	ApplySettings();
@@ -1924,6 +1987,81 @@ std::string VMManager::GetSaveStateFileName(const char* filename, s32 slot, bool
 	return ret;
 }
 
+std::optional<std::pair<s32, bool>> VMManager::ParseSaveStateFileName(
+	std::string_view file_name, std::string_view game_serial, u32 game_crc)
+{
+	if (game_serial.empty())
+		return std::nullopt;
+
+	const std::string prefix = fmt::format("{} ({:08X}).", game_serial, game_crc);
+	if (!StringUtil::StartsWithNoCase(file_name, prefix))
+		return std::nullopt;
+
+	std::string_view rest = file_name.substr(prefix.size());
+	const bool backup = StringUtil::EndsWithNoCase(rest, ".backup");
+	if (backup)
+		rest.remove_suffix(7);
+
+	if (!StringUtil::EndsWithNoCase(rest, ".p2s"))
+		return std::nullopt;
+	rest.remove_suffix(4);
+
+	if (StringUtil::compareNoCase(rest, "resume"))
+		return std::make_pair(-1, backup);
+
+	// The name has to be what we would write for this slot, so "1.p2s" or "0001.p2s" aren't used.
+	const std::optional<s32> slot = StringUtil::FromChars<s32>(rest);
+	if (!slot.has_value() || *slot < 1 || *slot > NUM_SAVE_STATE_SLOTS || fmt::format("{:02d}", *slot) != rest)
+		return std::nullopt;
+
+	return std::make_pair(*slot, backup);
+}
+
+std::vector<VMManager::SaveStateInfo> VMManager::GetSaveStates(const std::string& game_serial, u32 game_crc)
+{
+	std::vector<SaveStateInfo> ret;
+	if (game_serial.empty())
+		return ret;
+
+	FileSystem::FindResultsArray files;
+	FileSystem::FindFiles(EmuFolders::Savestates.c_str(), "*", FILESYSTEM_FIND_FILES | FILESYSTEM_FIND_HIDDEN_FILES, &files);
+	for (FILESYSTEM_FIND_DATA& fd : files)
+	{
+		const auto parsed = ParseSaveStateFileName(Path::GetFileName(fd.FileName), game_serial, game_crc);
+		if (parsed.has_value())
+			ret.push_back({std::move(fd.FileName), fd.Size, fd.ModificationTime, parsed->first, parsed->second});
+	}
+
+	std::sort(ret.begin(), ret.end(), [](const SaveStateInfo& lhs, const SaveStateInfo& rhs) {
+		return std::tie(lhs.slot, lhs.backup) < std::tie(rhs.slot, rhs.backup);
+	});
+	return ret;
+}
+
+std::optional<s32> VMManager::GetLatestSaveStateSlot(const std::vector<SaveStateInfo>& states)
+{
+	const SaveStateInfo* latest = nullptr;
+	for (const SaveStateInfo& state : states)
+	{
+		if (state.slot >= 1 && !state.backup && (!latest || state.modification_time >= latest->modification_time))
+			latest = &state;
+	}
+
+	return latest ? std::optional<s32>(latest->slot) : std::nullopt;
+}
+
+std::optional<s32> VMManager::GetFirstEmptySaveStateSlot(const std::vector<SaveStateInfo>& states)
+{
+	s32 slot = 1;
+	for (const SaveStateInfo& state : states)
+	{
+		if (state.slot == slot && !state.backup)
+			slot++;
+	}
+
+	return (slot <= NUM_SAVE_STATE_SLOTS) ? std::optional<s32>(slot) : std::nullopt;
+}
+
 bool VMManager::HasSaveStateInSlot(const char* game_serial, u32 game_crc, s32 slot)
 {
 	std::string filename(GetSaveStateFileName(game_serial, game_crc, slot));
@@ -2073,18 +2211,10 @@ u32 VMManager::DeleteSaveStates(const char* game_serial, u32 game_crc, bool also
 	WaitForSaveStateFlush();
 
 	u32 deleted = 0;
-	for (s32 i = -1; i <= NUM_SAVE_STATE_SLOTS; i++)
+	for (const SaveStateInfo& state : GetSaveStates(game_serial, game_crc))
 	{
-		std::string filename(GetSaveStateFileName(game_serial, game_crc, i));
-		if (FileSystem::FileExists(filename.c_str()) && FileSystem::DeleteFilePath(filename.c_str()))
+		if ((also_backups || !state.backup) && FileSystem::DeleteFilePath(state.path.c_str()))
 			deleted++;
-
-		if (also_backups)
-		{
-			filename += ".backup";
-			if (FileSystem::FileExists(filename.c_str()) && FileSystem::DeleteFilePath(filename.c_str()))
-				deleted++;
-		}
 	}
 
 	return deleted;

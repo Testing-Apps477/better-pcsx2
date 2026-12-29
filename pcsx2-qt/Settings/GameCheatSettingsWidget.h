@@ -41,13 +41,17 @@ private Q_SLOTS:
 	void onCheatListItemDoubleClicked(const QModelIndex& index);
 	void onCheatListItemChanged(QStandardItem* item);
 	void onCheatListItemHovered(const QModelIndex& index);
+	void onCheatListContextMenuRequested(const QPoint& pos);
 	void onReloadClicked();
+	void onLoadCheatFileClicked();
 	void updateListEnabled();
 	void reloadList();
 
 private:
 	QStandardItem* getTreeViewParent(const std::string_view parent);
 	QList<QStandardItem*> populateTreeViewRow(const Patch::PatchInfo& pi, bool enabled);
+	bool moveCheat(const std::string& name, int direction, bool only_check);
+	void saveAndRefreshList();
 	void setCheatEnabled(std::string name, bool enabled, bool save_and_reload_settings);
 	void setStateForAll(bool enabled);
 	void setStateRecursively(QStandardItem* parent, bool enabled);

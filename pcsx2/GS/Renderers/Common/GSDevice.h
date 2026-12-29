@@ -1492,6 +1492,7 @@ protected:
 	static constexpr u32 MAX_POOLED_TEXTURES = 300;
 	static constexpr u32 MAX_TEXTURE_AGE = 10;
 	static constexpr u32 NUM_CAS_CONSTANTS = 12; // 8 plus src offset x/y, 16 byte alignment
+	static constexpr u32 NUM_SHADEBOOST_CONSTANTS = 8;
 	static constexpr u32 EXPAND_BUFFER_SIZE = sizeof(u16) * 16383 * 6;
 
 	WindowInfo m_window_info;
@@ -1504,6 +1505,11 @@ protected:
 	GSTexture* m_blend = nullptr;
 	GSTexture* m_mad = nullptr;
 	GSTexture* m_target_tmp = nullptr;
+	GSTexture* m_post_process_tmp = nullptr;
+
+	/// The picture before any post-processing, one of the textures above. Used to apply the effects again
+	/// when they're changed while the game is paused.
+	GSTexture* m_post_process_source = nullptr;
 	GSTexture* m_current = nullptr;
 	GSTexture* m_cas = nullptr;
 	GSTexture* m_blur = nullptr;
@@ -1521,7 +1527,10 @@ protected:
 	virtual void DoMerge(GSTexture* sTex[3], GSVector4* sRect, GSTexture* dTex, GSVector4* dRect, const GSRegPMODE& PMODE, const GSRegEXTBUF& EXTBUF, u32 c, const Filter filter) = 0;
 	virtual void DoInterlace(GSTexture* sTex, const GSVector4& sRect, GSTexture* dTex, const GSVector4& dRect, ShaderInterlace shader, Filter filter, const InterlaceConstantBuffer& cb) = 0;
 	virtual void DoFXAA(GSTexture* sTex, GSTexture* dTex) = 0;
-	virtual void DoShadeBoost(GSTexture* sTex, GSTexture* dTex, const float params[4]) = 0;
+	/// Returns the texture a post-processing pass can draw to, without overwriting its input or the original picture.
+	GSTexture*& GetPostProcessTarget();
+
+	virtual void DoShadeBoost(GSTexture* sTex, GSTexture* dTex, const float params[NUM_SHADEBOOST_CONSTANTS]) = 0;
 
 	/// Resolves CAS shader includes for the specified source.
 	static bool GetCASShaderSource(std::string* source);
@@ -1735,6 +1744,12 @@ public:
 	void Interlace(const GSVector2i& ds, int field, int mode, float yoffset);
 	void FXAA();
 	void ShadeBoost();
+
+	/// Remembers the current picture as the one without post-processing.
+	void BeginPostProcess();
+
+	/// Goes back to the picture without post-processing. Returns false if there isn't any.
+	bool RestorePostProcessSource();
 	void Resize(int width, int height);
 
 	void CAS(GSTexture*& tex, GSVector4i& src_rect, GSVector4& src_uv, const GSVector4& draw_rect, bool sharpen_only);

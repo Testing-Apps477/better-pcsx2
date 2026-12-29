@@ -1322,6 +1322,9 @@
     <ClCompile Include="Input\SDLInputSource.cpp">
       <Filter>Misc\Input</Filter>
     </ClCompile>
+    <ClCompile Include="Input\HotkeyFilter.cpp">
+      <Filter>Misc\Input</Filter>
+    </ClCompile>
     <ClCompile Include="Input\InputManager.cpp">
       <Filter>Misc\Input</Filter>
     </ClCompile>
@@ -1339,6 +1342,9 @@
     </ClCompile>
     <ClCompile Include="GameList.cpp">
       <Filter>Misc</Filter>
+    </ClCompile>
+    <ClCompile Include="SoundEffect.cpp">
+      <Filter>Tools</Filter>
     </ClCompile>
     <ClCompile Include="Achievements.cpp">
       <Filter>Tools</Filter>
@@ -1359,6 +1365,9 @@
       <Filter>Misc\ImGui</Filter>
     </ClCompile>
     <ClCompile Include="ImGui\FullscreenUI.cpp">
+      <Filter>Misc\ImGui</Filter>
+    </ClCompile>
+    <ClCompile Include="ImGui\FullscreenUI_QuickMenu.cpp">
       <Filter>Misc\ImGui</Filter>
     </ClCompile>
     <ClCompile Include="ImGui\FullscreenUI_Settings.cpp">
@@ -2247,8 +2256,17 @@
     <ClInclude Include="Counters.h">
       <Filter>System\Ps2\EmotionEngine\Hardware</Filter>
     </ClInclude>
+    <ClInclude Include="ForkInfo.h">
+      <Filter>Misc</Filter>
+    </ClInclude>
+    <ClInclude Include="SoundEffect.h">
+      <Filter>Misc</Filter>
+    </ClInclude>
     <ClInclude Include="Achievements.h">
       <Filter>Misc</Filter>
+    </ClInclude>
+    <ClInclude Include="Input\HotkeyFilter.h">
+      <Filter>Misc\Input</Filter>
     </ClInclude>
     <ClInclude Include="Input\InputManager.h">
       <Filter>Misc\Input</Filter>

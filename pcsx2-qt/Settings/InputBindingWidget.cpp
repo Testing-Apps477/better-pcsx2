@@ -16,6 +16,7 @@
 #include "QtHost.h"
 #include "QtUtils.h"
 #include "Settings/ControllerSettingsWindow.h"
+#include "Settings/HotkeyCaptureDialog.h"
 #include "Settings/InputBindingDialog.h"
 #include "Settings/InputBindingWidget.h"
 
@@ -240,8 +241,71 @@ void InputBindingWidget::setNewBinding()
 	m_bindings_ui.push_back(std::move(new_binding));
 }
 
+std::vector<std::string> InputBindingWidget::loadAllBindings() const
+{
+	return m_sif ? m_sif->GetStringList(m_section_name.c_str(), m_key_name.c_str()) :
+	               Host::GetBaseStringListSetting(m_section_name.c_str(), m_key_name.c_str());
+}
+
+void InputBindingWidget::saveAllBindings(const std::vector<std::string>& bindings)
+{
+	if (m_sif)
+	{
+		if (!bindings.empty())
+			m_sif->SetStringList(m_section_name.c_str(), m_key_name.c_str(), bindings);
+		else
+			m_sif->DeleteValue(m_section_name.c_str(), m_key_name.c_str());
+		m_sif->Save();
+		g_emu_thread->reloadGameSettings();
+	}
+	else
+	{
+		if (!bindings.empty())
+			Host::SetBaseStringListSettingValue(m_section_name.c_str(), m_key_name.c_str(), bindings);
+		else
+			Host::RemoveBaseSettingValue(m_section_name.c_str(), m_key_name.c_str());
+		Host::CommitBaseSettingChanges();
+		g_emu_thread->reloadInputBindings();
+	}
+}
+
+void InputBindingWidget::setDeviceFilter(std::string device)
+{
+	m_device_filter = std::move(device);
+	reloadBinding();
+}
+
+void InputBindingWidget::captureHotkey()
+{
+	HotkeyCaptureDialog dialog(QtUtils::GetRootWidget(this), m_sif, m_key_name);
+	if (dialog.exec() != QDialog::Accepted)
+		return;
+
+	const std::string new_binding(dialog.getBinding());
+	if (new_binding.empty())
+		return;
+
+	// Every device has its own hotkeys, so only replace the ones of this device.
+	const std::string device(HotkeyCaptureDialog::getDeviceForBinding(new_binding));
+	std::vector<std::string> bindings(loadAllBindings());
+	std::erase_if(bindings, [&device](const std::string& it) { return HotkeyCaptureDialog::getDeviceForBinding(it) == device; });
+	bindings.push_back(new_binding);
+	saveAllBindings(bindings);
+	reloadBinding();
+}
+
 void InputBindingWidget::clearBinding()
 {
+	if (!m_device_filter.empty())
+	{
+		std::vector<std::string> bindings(loadAllBindings());
+		std::erase_if(bindings,
+			[this](const std::string& it) { return HotkeyCaptureDialog::getDeviceForBinding(it) == m_device_filter; });
+		saveAllBindings(bindings);
+		reloadBinding();
+		return;
+	}
+
 	if (m_sif)
 	{
 		m_sif->DeleteValue(m_section_name.c_str(), m_key_name.c_str());
@@ -259,8 +323,12 @@ void InputBindingWidget::clearBinding()
 
 void InputBindingWidget::reloadBinding()
 {
-	m_bindings_settings = m_sif ? m_sif->GetStringList(m_section_name.c_str(), m_key_name.c_str()) :
-	                              Host::GetBaseStringListSetting(m_section_name.c_str(), m_key_name.c_str());
+	m_bindings_settings = loadAllBindings();
+	if (!m_device_filter.empty())
+	{
+		std::erase_if(m_bindings_settings,
+			[this](const std::string& it) { return HotkeyCaptureDialog::getDeviceForBinding(it) != m_device_filter; });
+	}
 
 	m_bindings_ui.clear();
 	m_bindings_ui.reserve(m_bindings_settings.size());
@@ -276,6 +344,12 @@ void InputBindingWidget::reloadBinding()
 
 void InputBindingWidget::onClicked()
 {
+	if (isHotkey())
+	{
+		captureHotkey();
+		return;
+	}
+
 	if (m_bindings_ui.size() > 1)
 	{
 		openDialog();
@@ -414,8 +488,13 @@ void InputBindingWidget::unhookInputManager()
 
 void InputBindingWidget::openDialog()
 {
+	// The dialog replaces the whole list, so it can't be filtered.
+	const std::string device_filter(std::exchange(m_device_filter, {}));
+	reloadBinding();
+
 	InputBindingDialog binding_dialog(m_sif, m_bind_type, m_section_name, m_key_name, m_bindings_settings, m_bindings_ui, QtUtils::GetRootWidget(this));
 	binding_dialog.exec();
+	m_device_filter = device_filter;
 	reloadBinding();
 }
 

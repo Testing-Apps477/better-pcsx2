@@ -14,6 +14,7 @@
 #include "MTGS.h"
 #include "Memory.h"
 #include "SaveState.h"
+#include "SoundEffect.h"
 #include "VMManager.h"
 #include "vtlb.h"
 
@@ -66,6 +67,7 @@ namespace Achievements
 	static constexpr const char* DEFAULT_INFO_SOUND_NAME = "sounds/achievements/message.wav";
 	static constexpr const char* DEFAULT_UNLOCK_SOUND_NAME = "sounds/achievements/unlock.wav";
 	static constexpr const char* DEFAULT_LBSUBMIT_SOUND_NAME = "sounds/achievements/lbsubmit.wav";
+	static constexpr const char* DEFAULT_COMPLETE_SOUND_NAME = "sounds/achievements/complete.wav";
 
 	static constexpr float INDICATOR_FADE_IN_TIME = 0.1f;
 	static constexpr float INDICATOR_FADE_OUT_TIME = 0.5f;
@@ -401,6 +403,13 @@ bool Achievements::HasAchievements()
 	return s_has_achievements;
 }
 
+bool Achievements::GetUnlockCounts(u32* unlocked, u32* total)
+{
+	*unlocked = s_game_summary.num_unlocked_achievements;
+	*total = s_game_summary.num_core_achievements;
+	return (s_has_achievements && *total > 0);
+}
+
 bool Achievements::HasLeaderboards()
 {
 	return s_has_leaderboards;
@@ -601,6 +610,8 @@ void Achievements::UpdateNotificationPosition()
 	}
 
 	ImGuiFullscreen::SetNotificationPosition(horizontal_position, vertical_position, direction);
+	ImGuiFullscreen::SetNotificationStyle(static_cast<float>(EmuConfig.Achievements.NotificationScale) / 100.0f,
+		static_cast<float>(EmuConfig.Achievements.NotificationOpacity) / 100.0f);
 }
 
 void Achievements::UpdateSettings(const Pcsx2Config::AchievementsOptions& old_config)
@@ -659,8 +670,12 @@ void Achievements::UpdateSettings(const Pcsx2Config::AchievementsOptions& old_co
 	}
 
 	// Update notification position if it changed
-	if (EmuConfig.Achievements.NotificationPosition != old_config.NotificationPosition)
+	if (EmuConfig.Achievements.NotificationPosition != old_config.NotificationPosition ||
+		EmuConfig.Achievements.NotificationScale != old_config.NotificationScale ||
+		EmuConfig.Achievements.NotificationOpacity != old_config.NotificationOpacity)
+	{
 		UpdateNotificationPosition();
+	}
 
 	// in case cache directory changed
 	EnsureCacheDirectoriesExist();
@@ -946,9 +961,59 @@ void Achievements::PlayAchievementSound(bool is_specific_sound_enabled, const st
 		return;
 
 	if (custom_sound_name.empty() || !FileSystem::FileExists(custom_sound_name.c_str()))
-		Common::PlaySoundAsync(Path::Combine(EmuFolders::Resources, default_sound_name).c_str());
+		SoundEffect::Play(Path::Combine(EmuFolders::Resources, default_sound_name));
 	else
-		Common::PlaySoundAsync(custom_sound_name.c_str());
+		SoundEffect::Play(custom_sound_name);
+}
+
+void Achievements::ShowPreview(PreviewType type)
+{
+	const auto& options = EmuConfig.Achievements;
+	std::string title, message, icon;
+	float duration;
+	switch (type)
+	{
+		case PreviewType::Complete:
+			title = fmt::format(TRANSLATE_FS("Achievements", "Mastered {}"), TRANSLATE_SV("Achievements", "Sample Game"));
+			message = fmt::format(TRANSLATE_FS("Achievements", "{0}, {1}"),
+				TRANSLATE_PLURAL_STR("Achievements", "%n achievements", "Mastery popup", 50),
+				TRANSLATE_PLURAL_STR("Achievements", "%n points", "Mastery popup", 400));
+			icon = "icons/AppIconLarge.png";
+			duration = GAME_COMPLETE_NOTIFICATION_TIME;
+			PlayAchievementSound(options.CompleteSound, options.CompleteSoundName, DEFAULT_COMPLETE_SOUND_NAME);
+			break;
+
+		case PreviewType::Leaderboard:
+			title = TRANSLATE_STR("Achievements", "Sample Leaderboard");
+			message = fmt::format(TRANSLATE_FS("Achievements", "Your Time: {}{}"), "1:23.45",
+				TRANSLATE_SV("Achievements", " (Submitting)"));
+			icon = "icons/AppIconLarge.png";
+			duration = static_cast<float>(options.LeaderboardsDuration);
+			PlayAchievementSound(options.LBSubmitSound, options.LBSubmitSoundName, DEFAULT_LBSUBMIT_SOUND_NAME);
+			break;
+
+		case PreviewType::Unlock:
+		default:
+			title = TRANSLATE_STR("Achievements", "Sample Achievement");
+			message = TRANSLATE_STR("Achievements", "This is how an unlocked achievement will look.");
+			icon = "icons/AppIconLarge.png";
+			duration = static_cast<float>(options.NotificationsDuration);
+			PlayAchievementSound(options.UnlockSound, options.UnlockSoundName, DEFAULT_UNLOCK_SOUND_NAME);
+			break;
+	}
+
+	if (!MTGS::IsOpen())
+		return;
+
+	// The position is otherwise only set once achievements are enabled.
+	MTGS::RunOnGSThread([title = std::move(title), message = std::move(message), icon = std::move(icon), duration, type]() {
+		if (!ImGuiManager::InitializeFullscreenUI())
+			return;
+
+		UpdateNotificationPosition();
+		ImGuiFullscreen::AddNotification("achievement_preview", duration, std::move(title), std::move(message), std::move(icon),
+			type == PreviewType::Complete);
+	});
 }
 
 void Achievements::GameChanged(u32 disc_crc, u32 crc)
@@ -1239,10 +1304,11 @@ void Achievements::HandleGameCompleteEvent(const rc_client_event_t* event)
 			if (ImGuiManager::InitializeFullscreenUI())
 			{
 				ImGuiFullscreen::AddNotification(
-					"achievement_mastery", GAME_COMPLETE_NOTIFICATION_TIME, std::move(title), std::move(message), std::move(icon));
+					"achievement_mastery", GAME_COMPLETE_NOTIFICATION_TIME, std::move(title), std::move(message), std::move(icon), true);
 			}
 		});
 	}
+	PlayAchievementSound(EmuConfig.Achievements.CompleteSound, EmuConfig.Achievements.CompleteSoundName, DEFAULT_COMPLETE_SOUND_NAME);
 }
 
 void Achievements::HandleSubsetCompleteEvent(const rc_client_event_t* event)
@@ -1266,10 +1332,11 @@ void Achievements::HandleSubsetCompleteEvent(const rc_client_event_t* event)
 			if (ImGuiManager::InitializeFullscreenUI())
 			{
 				ImGuiFullscreen::AddNotification(
-					"achievement_subset_mastery", GAME_COMPLETE_NOTIFICATION_TIME, std::move(title), std::move(message), std::move(badge_path));
+					"achievement_subset_mastery", GAME_COMPLETE_NOTIFICATION_TIME, std::move(title), std::move(message), std::move(badge_path), true);
 			}
 		});
 	}
+	PlayAchievementSound(EmuConfig.Achievements.CompleteSound, EmuConfig.Achievements.CompleteSoundName, DEFAULT_COMPLETE_SOUND_NAME);
 }
 
 void Achievements::HandleLeaderboardStartedEvent(const rc_client_event_t* event)

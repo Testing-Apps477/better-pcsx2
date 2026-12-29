@@ -904,6 +904,21 @@ void GSUpdateConfig(const Pcsx2Config::GSOptions& new_config)
 		g_gs_device->PurgePool();
 	}
 
+	// The next frame applies these, but the picture should also change when paused.
+	if (GSConfig.ShadeBoost != old_config.ShadeBoost ||
+		GSConfig.ShadeBoost_Brightness != old_config.ShadeBoost_Brightness ||
+		GSConfig.ShadeBoost_Contrast != old_config.ShadeBoost_Contrast ||
+		GSConfig.ShadeBoost_Saturation != old_config.ShadeBoost_Saturation ||
+		GSConfig.ShadeBoost_Gamma != old_config.ShadeBoost_Gamma ||
+		GSConfig.ShadeBoost_Vibrance != old_config.ShadeBoost_Vibrance ||
+		GSConfig.ShadeBoost_Vignette != old_config.ShadeBoost_Vignette ||
+		GSConfig.ShadeBoost_Bloom != old_config.ShadeBoost_Bloom ||
+		GSConfig.ShadeBoost_ToneMapping != old_config.ShadeBoost_ToneMapping ||
+		GSConfig.FXAA != old_config.FXAA)
+	{
+		g_gs_renderer->ReapplyPostProcess();
+	}
+
 	// clear out the sampler cache when AF options change, since the anisotropy gets baked into them
 	if (GSConfig.MaxAnisotropy != old_config.MaxAnisotropy)
 		g_gs_device->ClearSamplerCache();

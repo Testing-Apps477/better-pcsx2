@@ -148,6 +148,9 @@ static bool UseSavestateSelector()
 }
 
 BEGIN_HOTKEY_LIST(g_common_hotkeys)
+// Doesn't do anything by itself, see HotkeyFilter.
+DEFINE_HOTKEY("HoldToEnable", TRANSLATE_NOOP("Hotkeys", "Controllers"),
+	TRANSLATE_NOOP("Hotkeys", "Hold To Enable Hotkeys (Optional)"), [](s32 pressed) {})
 DEFINE_HOTKEY("ToggleFullscreen", TRANSLATE_NOOP("Hotkeys", "Navigation"), TRANSLATE_NOOP("Hotkeys", "Toggle Fullscreen"),
 	[](s32 pressed) {
 		if (!pressed)
@@ -157,6 +160,11 @@ DEFINE_HOTKEY("OpenPauseMenu", TRANSLATE_NOOP("Hotkeys", "Navigation"), TRANSLAT
 	[](s32 pressed) {
 		if (!pressed && VMManager::HasValidVM() && CanPause())
 			FullscreenUI::OpenPauseMenu();
+	})
+DEFINE_HOTKEY("OpenQuickMenu", TRANSLATE_NOOP("Hotkeys", "Navigation"), TRANSLATE_NOOP("Hotkeys", "Open Quick Menu"),
+	[](s32 pressed) {
+		if (!pressed && VMManager::HasValidVM() && CanPause())
+			FullscreenUI::ToggleQuickMenu();
 	})
 DEFINE_HOTKEY("OpenAchievementsList", TRANSLATE_NOOP("Hotkeys", "Navigation"),
 	TRANSLATE_NOOP("Hotkeys", "Open Achievements List"), [](s32 pressed) {

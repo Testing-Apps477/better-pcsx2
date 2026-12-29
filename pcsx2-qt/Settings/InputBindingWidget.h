@@ -28,6 +28,9 @@ public:
 
 	static bool isMouseMappingEnabled(SettingsInterface* sif);
 
+	/// Only shows and changes the bindings of this device (e.g. SDL-0), or all of them if it's empty.
+	void setDeviceFilter(std::string device);
+
 	void initialize(SettingsInterface* sif, InputBindingInfo::Type bind_type, std::string section_name, std::string key_name);
 
 public Q_SLOTS:
@@ -59,6 +62,10 @@ protected:
 
 	bool isListeningForInput() const { return m_input_listen_timer != nullptr; }
 	void setNewBinding();
+	void captureHotkey();
+	std::vector<std::string> loadAllBindings() const;
+	void saveAllBindings(const std::vector<std::string>& bindings);
+	bool isHotkey() const { return m_section_name == "Hotkeys"; }
 	void updateText();
 
 	void hookInputManager();
@@ -68,6 +75,7 @@ protected:
 	InputBindingInfo::Type m_bind_type = InputBindingInfo::Type::Unknown;
 	std::string m_section_name;
 	std::string m_key_name;
+	std::string m_device_filter;
 	std::vector<std::string> m_bindings_settings;
 	std::vector<std::string> m_bindings_ui;
 	std::vector<InputBindingKey> m_new_bindings;

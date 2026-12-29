@@ -8,6 +8,7 @@
 #include "QtUtils.h"
 
 #include "pcsx2/BuildVersion.h"
+#include "pcsx2/ForkInfo.h"
 #include "pcsx2/Host.h"
 
 #include "updater/UpdaterExtractor.h"
@@ -20,8 +21,6 @@
 #include "common/HTTPDownloader.h"
 #include "common/Path.h"
 #include "common/StringUtil.h"
-
-#include "cpuinfo.h"
 
 #include <functional>
 #include <QtCore/QCoreApplication>
@@ -44,35 +43,20 @@
 #include <shellapi.h>
 #endif
 
+// Only releases of this copy are offered. The official ones don't have its features, so they never get installed.
+#define LATEST_RELEASE_URL "https://api.github.com/repos/%1/releases/latest"
+#define CHANGES_URL "https://api.github.com/repos/%1/compare/%2...%3"
+
 #if defined(_WIN32)
-#define UPDATE_PLATFORM_STR "Windows"
+#define UPDATE_ASSET_SUFFIX "-windows-x64.7z"
 #elif defined(__linux__)
-#define UPDATE_PLATFORM_STR "Linux"
-#elif defined(__APPLE__)
-#define UPDATE_PLATFORM_STR "MacOS"
-#endif
-
-#ifdef MULTI_ISA_SHARED_COMPILATION
-// #undef UPDATE_ADDITIONAL_TAGS
-#elif _M_SSE >= 0x501
-#define UPDATE_ADDITIONAL_TAGS "AVX2"
+#define UPDATE_ASSET_SUFFIX "-linux-x64.AppImage"
 #else
-#define UPDATE_ADDITIONAL_TAGS "SSE4"
+#define UPDATE_ASSET_SUFFIX "-macos.tar.xz"
 #endif
 
-#define LATEST_RELEASE_URL "https://api.pcsx2.net/v1/%1Releases?pageSize=1"
-#define CHANGES_URL "https://api.github.com/repos/PCSX2/pcsx2/compare/%1...%2"
-
-// Available release channels.
-static const char* UPDATE_TAGS[] = {"stable", "nightly"};
-
-// TODO: Make manual releases create this file, and make it contain `#define DEFAULT_UPDATER_CHANNEL "stable"`.
-#if __has_include("DefaultUpdaterChannel.h")
-#include "DefaultUpdaterChannel.h"
-#endif
-#ifndef DEFAULT_UPDATER_CHANNEL
-#define DEFAULT_UPDATER_CHANNEL "nightly"
-#endif
+// A summary is only useful when it's short, and updates with official changes can have hundreds of commits.
+static constexpr int MAX_CHANGES_SHOWN = 50;
 
 AutoUpdaterDialog::AutoUpdaterDialog(QWidget* parent /* = nullptr */)
 	: QDialog(parent)
@@ -116,22 +100,6 @@ bool AutoUpdaterDialog::isSupported()
 #endif
 }
 
-QStringList AutoUpdaterDialog::getTagList()
-{
-	if (!isSupported())
-		return QStringList();
-
-	return QStringList(std::begin(UPDATE_TAGS), std::end(UPDATE_TAGS));
-}
-
-std::string AutoUpdaterDialog::getDefaultTag()
-{
-	if (!isSupported())
-		return {};
-
-	return DEFAULT_UPDATER_CHANNEL;
-}
-
 QString AutoUpdaterDialog::getCurrentVersion()
 {
 	return QString(BuildVersion::GitTag);
@@ -146,14 +114,6 @@ QString AutoUpdaterDialog::getCurrentVersionLocalDate()
 {
 	QDateTime t = QDateTime::fromString(getCurrentVersionDate() + " +0000", QStringLiteral("ddd MMM d HH:mm:ss yyyy tt"));
 	return QLocale::system().toString(t.toLocalTime(), QLocale::LongFormat);
-}
-
-QString AutoUpdaterDialog::getCurrentUpdateTag() const
-{
-	if (!isSupported())
-		return QString();
-
-	return QString::fromStdString(Host::GetBaseStringSettingValue("AutoUpdater", "UpdateTag", DEFAULT_UPDATER_CHANNEL));
 }
 
 void AutoUpdaterDialog::reportError(const char* msg, ...)
@@ -214,7 +174,7 @@ void AutoUpdaterDialog::queueUpdateCheck(bool display_message)
 			return;
 		}
 
-		m_http->CreateRequest(QStringLiteral(LATEST_RELEASE_URL).arg(getCurrentUpdateTag()).toStdString(),
+		m_http->CreateRequest(QStringLiteral(LATEST_RELEASE_URL).arg(QString::fromUtf8(ForkInfo::REPOSITORY)).toStdString(),
 			std::bind(&AutoUpdaterDialog::getLatestReleaseComplete, this, std::placeholders::_1, std::placeholders::_3));
 	}
 	else
@@ -225,11 +185,6 @@ void AutoUpdaterDialog::queueUpdateCheck(bool display_message)
 
 void AutoUpdaterDialog::getLatestReleaseComplete(s32 status_code, std::vector<u8> data)
 {
-#ifdef _M_X86
-	// should already be initialized, but just in case this somehow runs before the CPU thread starts setting up...
-	cpuinfo_initialize();
-#endif
-
 	if (!isSupported())
 		return;
 
@@ -237,128 +192,25 @@ void AutoUpdaterDialog::getLatestReleaseComplete(s32 status_code, std::vector<u8
 
 	if (status_code == HTTPDownloader::HTTP_STATUS_OK)
 	{
-		QJsonParseError parse_error;
-		QJsonDocument doc(QJsonDocument::fromJson(QByteArray(reinterpret_cast<const char*>(data.data()), data.size()), &parse_error));
-		if (doc.isObject())
+		const QJsonDocument doc(QJsonDocument::fromJson(QByteArray(reinterpret_cast<const char*>(data.data()), data.size())));
+		const QJsonObject release(doc.object());
+		m_latest_version = release["tag_name"].toString();
+		m_latest_version_timestamp = QDateTime::fromString(release["published_at"].toString(), Qt::ISODate);
+		m_release_notes = release["body"].toString();
+
+		for (const QJsonValue& asset : release["assets"].toArray())
 		{
-			const QJsonObject doc_object(doc.object());
-			const QJsonArray data_array(doc_object["data"].toArray());
-			if (!data_array.isEmpty())
-			{
-				// just take the first one, that's all we requested anyway
-				const QJsonObject data_object(data_array.first().toObject());
-				const QJsonObject assets_object(data_object["assets"].toObject());
-				const QJsonArray platform_array(assets_object[UPDATE_PLATFORM_STR].toArray());
-				if (!platform_array.isEmpty())
-				{
-					QJsonObject best_asset;
-					int best_asset_score = 0;
+			if (!asset["name"].toString().endsWith(QStringLiteral(UPDATE_ASSET_SUFFIX), Qt::CaseInsensitive))
+				continue;
 
-					// search for usable files
-					for (const QJsonValue& asset_value : platform_array)
-					{
-						const QJsonObject asset_object(asset_value.toObject());
-						const QJsonArray additional_tags_array(asset_object["additionalTags"].toArray());
-						bool is_symbols = false;
-						bool is_installer = false;
-						bool is_avx2 = false;
-						bool is_sse4 = false;
-						bool is_perfect_match = false;
-						for (const QJsonValue& additional_tag : additional_tags_array)
-						{
-							const QString additional_tag_str(additional_tag.toString());
-							if (additional_tag_str == QStringLiteral("symbols"))
-							{
-								// we're not interested in symbols downloads
-								is_symbols = true;
-								break;
-							}
-							if (additional_tag_str == QStringLiteral("installer"))
-							{
-								// we're not interested in installer download
-								is_installer = true;
-								break;
-							}
-							else if (additional_tag_str == QStringLiteral("SSE4"))
-							{
-								is_sse4 = true;
-							}
-							else if (additional_tag_str == QStringLiteral("AVX2"))
-							{
-								is_avx2 = true;
-							}
-#ifdef UPDATE_ADDITIONAL_TAGS
-							if (additional_tag_str == QStringLiteral(UPDATE_ADDITIONAL_TAGS))
-							{
-								// Found the same variant as what's currently running!  But keep checking in case it's symbols.
-								is_perfect_match = true;
-							}
-#endif
-						}
-
-						if (is_symbols)
-						{
-							// skip this asset
-							continue;
-						}
-
-						if (is_installer)
-						{
-							// skip this asset
-							continue;
-						}
-#ifdef _M_X86
-						if (is_avx2 && cpuinfo_has_x86_avx2())
-						{
-							// skip this asset
-							continue;
-						}
-#endif
-
-						int score;
-						if (is_perfect_match)
-							score = 4; // #1 choice is the one matching this binary
-						else if (is_avx2)
-							score = 3; // Prefer AVX2 over SSE4 (support test was done above)
-						else if (is_sse4)
-							score = 2; // Prefer SSE4 over one with no tags at all
-						else
-							score = 1; // Multi-ISA builds will have no tags, they'll only get picked because they're the only available build
-
-						if (score > best_asset_score)
-						{
-							best_asset = std::move(asset_object);
-							best_asset_score = score;
-						}
-					}
-
-					if (best_asset_score == 0)
-					{
-						reportError("no matching assets found");
-					}
-					else
-					{
-						m_latest_version = data_object["version"].toString();
-						m_latest_version_timestamp = QDateTime::fromString(data_object["publishedAt"].toString(), QStringLiteral("yyyy-MM-ddThh:mm:ss.zzzt"));
-						m_download_url = best_asset["url"].toString();
-						m_download_size = best_asset["size"].toInt();
-						found_update_info = true;
-					}
-				}
-				else
-				{
-					reportError("platform not found in assets array");
-				}
-			}
-			else
-			{
-				reportError("data is not an array");
-			}
+			m_download_url = asset["browser_download_url"].toString();
+			m_download_size = asset["size"].toInt();
+			found_update_info = !m_latest_version.isEmpty() && !m_download_url.isEmpty();
+			break;
 		}
-		else
-		{
-			reportError("JSON is not an object");
-		}
+
+		if (!found_update_info)
+			reportError("The latest release has no download for this system.");
 	}
 	else
 	{
@@ -376,7 +228,9 @@ void AutoUpdaterDialog::queueGetChanges()
 	if (!isSupported() || !ensureHttpReady())
 		return;
 
-	m_http->CreateRequest(QStringLiteral(CHANGES_URL).arg(BuildVersion::GitHash).arg(m_latest_version).toStdString(),
+	m_http->CreateRequest(QStringLiteral(CHANGES_URL)
+			.arg(QString::fromUtf8(ForkInfo::REPOSITORY), QString::fromUtf8(BuildVersion::GitHash), m_latest_version)
+			.toStdString(),
 		std::bind(&AutoUpdaterDialog::getChangesComplete, this, std::placeholders::_1, std::placeholders::_3));
 }
 
@@ -400,8 +254,10 @@ void AutoUpdaterDialog::getChangesComplete(s32 status_code, std::vector<u8> data
 			changes_html += QStringLiteral("<ul>");
 
 			const QJsonArray commits(doc_object["commits"].toArray());
-			bool update_will_break_save_states = false;
-			bool update_increases_settings_version = false;
+			// The list of commits is limited, so releases can also have these marks in their notes.
+			bool update_will_break_save_states = m_release_notes.contains(QStringLiteral("[SAVEVERSION+]"));
+			bool update_increases_settings_version = m_release_notes.contains(QStringLiteral("[SETTINGSVERSION+]"));
+			int num_shown = 0;
 
 			for (const QJsonValue& commit : commits)
 			{
@@ -419,12 +275,15 @@ void AutoUpdaterDialog::getChangesComplete(s32 status_code, std::vector<u8> data
 				const int first_line_terminator = message.indexOf('\n');
 				if (first_line_terminator >= 0)
 					message.remove(first_line_terminator, message.size() - first_line_terminator);
-				if (!message.isEmpty())
+				if (!message.isEmpty() && num_shown++ < MAX_CHANGES_SHOWN)
 				{
 					changes_html +=
 						QStringLiteral("<li>%1 <i>(%2)</i></li>").arg(message.toHtmlEscaped()).arg(author.toHtmlEscaped());
 				}
 			}
+
+			if (num_shown > MAX_CHANGES_SHOWN)
+				changes_html += tr("<li>And %n more.</li>", nullptr, num_shown - MAX_CHANGES_SHOWN);
 
 			changes_html += "</ul>";
 

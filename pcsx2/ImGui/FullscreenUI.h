@@ -27,6 +27,7 @@ namespace FullscreenUI
 	void OnVMResumed();
 	void GameChanged(std::string title, std::string path, std::string serial, u32 disc_crc, u32 crc);
 	void OpenPauseMenu();
+	void ToggleQuickMenu();
 	bool OpenAchievementsWindow();
 	bool OpenLeaderboardsWindow();
 	void ReportStateLoadError(const std::string& message, std::optional<s32> slot, bool backup);

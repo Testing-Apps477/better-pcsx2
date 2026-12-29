@@ -257,6 +257,130 @@
           </item>
          </layout>
         </item>
+        <item row="2" column="0">
+         <widget class="QLabel" name="vibranceLabel">
+          <property name="text">
+           <string>Vibrance:</string>
+          </property>
+          <property name="buddy">
+           <cstring>shadeBoostVibrance</cstring>
+          </property>
+         </widget>
+        </item>
+        <item row="2" column="1">
+         <layout class="QHBoxLayout" name="shadeBoostVibranceLayout">
+          <item>
+           <widget class="QSpinBox" name="shadeBoostVibrance">
+            <property name="maximum">
+             <number>100</number>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QToolButton" name="resetShadeBoostVibrance">
+            <property name="toolTip">
+             <string>Reset</string>
+            </property>
+            <property name="icon">
+             <iconset theme="restart-line"/>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item row="2" column="2">
+         <widget class="QLabel" name="bloomLabel">
+          <property name="text">
+           <string>Bloom:</string>
+          </property>
+          <property name="buddy">
+           <cstring>shadeBoostBloom</cstring>
+          </property>
+         </widget>
+        </item>
+        <item row="2" column="3">
+         <layout class="QHBoxLayout" name="shadeBoostBloomLayout">
+          <item>
+           <widget class="QSpinBox" name="shadeBoostBloom">
+            <property name="maximum">
+             <number>100</number>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QToolButton" name="resetShadeBoostBloom">
+            <property name="toolTip">
+             <string>Reset</string>
+            </property>
+            <property name="icon">
+             <iconset theme="restart-line"/>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item row="3" column="0">
+         <widget class="QLabel" name="toneMappingLabel">
+          <property name="text">
+           <string>Tone Mapping:</string>
+          </property>
+          <property name="buddy">
+           <cstring>shadeBoostToneMapping</cstring>
+          </property>
+         </widget>
+        </item>
+        <item row="3" column="1">
+         <layout class="QHBoxLayout" name="shadeBoostToneMappingLayout">
+          <item>
+           <widget class="QSpinBox" name="shadeBoostToneMapping">
+            <property name="maximum">
+             <number>100</number>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QToolButton" name="resetShadeBoostToneMapping">
+            <property name="toolTip">
+             <string>Reset</string>
+            </property>
+            <property name="icon">
+             <iconset theme="restart-line"/>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item row="3" column="2">
+         <widget class="QLabel" name="vignetteLabel">
+          <property name="text">
+           <string>Vignette:</string>
+          </property>
+          <property name="buddy">
+           <cstring>shadeBoostVignette</cstring>
+          </property>
+         </widget>
+        </item>
+        <item row="3" column="3">
+         <layout class="QHBoxLayout" name="shadeBoostVignetteLayout">
+          <item>
+           <widget class="QSpinBox" name="shadeBoostVignette">
+            <property name="maximum">
+             <number>100</number>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QToolButton" name="resetShadeBoostVignette">
+            <property name="toolTip">
+             <string>Reset</string>
+            </property>
+            <property name="icon">
+             <iconset theme="restart-line"/>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
        </layout>
       </item>
       <item row="0" column="0">
@@ -346,6 +470,14 @@
   <tabstop>resetShadeBoostGamma</tabstop>
   <tabstop>shadeBoostSaturation</tabstop>
   <tabstop>resetShadeBoostSaturation</tabstop>
+  <tabstop>shadeBoostVibrance</tabstop>
+  <tabstop>resetShadeBoostVibrance</tabstop>
+  <tabstop>shadeBoostBloom</tabstop>
+  <tabstop>resetShadeBoostBloom</tabstop>
+  <tabstop>shadeBoostToneMapping</tabstop>
+  <tabstop>resetShadeBoostToneMapping</tabstop>
+  <tabstop>shadeBoostVignette</tabstop>
+  <tabstop>resetShadeBoostVignette</tabstop>
  </tabstops>
  <resources/>
  <connections/>

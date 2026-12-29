@@ -347,25 +347,12 @@
       <string>Automatic Updater</string>
      </property>
      <layout class="QGridLayout" name="gridLayout_2">
-      <item row="0" column="0">
-       <widget class="QLabel" name="updaterChannelLabel">
-        <property name="text">
-         <string>Update Channel:</string>
-        </property>
-        <property name="buddy">
-         <cstring>autoUpdateTag</cstring>
-        </property>
-       </widget>
-      </item>
       <item row="1" column="1">
        <widget class="QLabel" name="autoUpdateCurrentVersion">
         <property name="text">
          <string/>
         </property>
        </widget>
-      </item>
-      <item row="0" column="1">
-       <widget class="QComboBox" name="autoUpdateTag"/>
       </item>
       <item row="1" column="0">
        <widget class="QLabel" name="currentVersionLabel">
@@ -375,7 +362,7 @@
        </widget>
       </item>
       <item row="2" column="0" colspan="2">
-       <layout class="QHBoxLayout" name="automaticUpdaterCheckGroup" stretch="1,0">
+       <layout class="QHBoxLayout" name="automaticUpdaterCheckGroup" stretch="1,0,0">
         <item>
          <widget class="QCheckBox" name="autoUpdateEnabled">
           <property name="text">
@@ -387,6 +374,13 @@
          <widget class="QPushButton" name="checkForUpdates">
           <property name="text">
            <string>Check for Updates...</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="checkOfficialRelease">
+          <property name="text">
+           <string>Check Official PCSX2...</string>
           </property>
          </widget>
         </item>
@@ -436,9 +430,9 @@
   <tabstop>backgroundOpacity</tabstop>
   <tabstop>resetBackgroundOpacity</tabstop>
   <tabstop>backgroundScale</tabstop>
-  <tabstop>autoUpdateTag</tabstop>
   <tabstop>autoUpdateEnabled</tabstop>
   <tabstop>checkForUpdates</tabstop>
+  <tabstop>checkOfficialRelease</tabstop>
  </tabstops>
  <resources>
   <include location="../resources/resources.qrc"/>

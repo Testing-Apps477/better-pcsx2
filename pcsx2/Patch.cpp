@@ -3,6 +3,8 @@
 
 #define _PC_ // disables MIPS opcode macros.
 
+#include "common/Error.h"
+#include "common/SettingsInterface.h"
 #include "common/Assertions.h"
 #include "common/ByteSwap.h"
 #include "common/FileSystem.h"
@@ -120,6 +122,8 @@ namespace Patch
 	const char* CHEATS_CONFIG_SECTION = "Cheats";
 	const char* PATCH_ENABLE_CONFIG_KEY = "Enable";
 	const char* PATCH_DISABLE_CONFIG_KEY = "Disable";
+	const char* CHEAT_FAVORITE_CONFIG_KEY = "Favorite";
+	const char* CHEAT_ORDER_CONFIG_KEY = "Order";
 
 	static zip_t* s_patches_zip;
 	static std::vector<PatchGroup> s_gamedb_patches;
@@ -580,6 +584,98 @@ std::vector<Patch::PatchInfo> Patch::GetPatchInfo(const std::string_view serial,
 std::string Patch::GetPnachFilename(const std::string_view serial, u32 crc, bool cheats)
 {
 	return Path::Combine(cheats ? EmuFolders::Cheats : EmuFolders::Patches, GetPnachTemplate(serial, crc, true, false, false));
+}
+
+void Patch::SortCheats(std::vector<PatchInfo>* cheats, const SettingsInterface& si)
+{
+	const std::vector<std::string> favorites = si.GetStringList(CHEATS_CONFIG_SECTION, CHEAT_FAVORITE_CONFIG_KEY);
+	const std::vector<std::string> order = si.GetStringList(CHEATS_CONFIG_SECTION, CHEAT_ORDER_CONFIG_KEY);
+	const auto get_key = [&favorites, &order](const PatchInfo& pi) {
+		const bool favorite = std::find(favorites.begin(), favorites.end(), pi.name) != favorites.end();
+		return std::make_tuple(!favorite, std::distance(order.begin(), std::find(order.begin(), order.end(), pi.name)), std::string_view(pi.name));
+	};
+	std::stable_sort(cheats->begin(), cheats->end(),
+		[&get_key](const PatchInfo& lhs, const PatchInfo& rhs) { return get_key(lhs) < get_key(rhs); });
+}
+
+void Patch::SetCheatFavorite(SettingsInterface& si, const std::string& name, bool favorite)
+{
+	if (favorite)
+		si.AddToStringList(CHEATS_CONFIG_SECTION, CHEAT_FAVORITE_CONFIG_KEY, name.c_str());
+	else
+		si.RemoveFromStringList(CHEATS_CONFIG_SECTION, CHEAT_FAVORITE_CONFIG_KEY, name.c_str());
+}
+
+bool Patch::MoveCheat(SettingsInterface& si, const std::vector<PatchInfo>& sorted_cheats, const std::string& name, s32 offset)
+{
+	const std::vector<std::string> favorites = si.GetStringList(CHEATS_CONFIG_SECTION, CHEAT_FAVORITE_CONFIG_KEY);
+	const auto is_favorite = [&favorites](const std::string& it) {
+		return std::find(favorites.begin(), favorites.end(), it) != favorites.end();
+	};
+
+	std::vector<std::string> order;
+	for (const PatchInfo& pi : sorted_cheats)
+		order.push_back(pi.name);
+
+	const auto it = std::find(order.begin(), order.end(), name);
+	if (it == order.end())
+		return false;
+
+	const s64 index = std::distance(order.begin(), it);
+	const s64 new_index = index + offset;
+	if (new_index < 0 || new_index >= static_cast<s64>(order.size()) || is_favorite(order[new_index]) != is_favorite(name))
+		return false;
+
+	std::swap(order[index], order[new_index]);
+	si.SetStringList(CHEATS_CONFIG_SECTION, CHEAT_ORDER_CONFIG_KEY, order);
+	return true;
+}
+
+bool Patch::ImportCheatFile(const std::string& path, const std::string_view serial, u32 crc, u32* num_cheats, Error* error)
+{
+	const std::optional<std::string> contents = FileSystem::ReadFileToString(path.c_str());
+	if (!contents.has_value())
+	{
+		Error::SetString(error, TRANSLATE_STR("Patch", "The file can't be read."));
+		return false;
+	}
+
+	std::vector<PatchInfo> cheats;
+	u32 num_unlabelled = 0;
+	ExtractPatchInfo(&cheats, *contents, &num_unlabelled);
+	std::erase_if(cheats, [](const PatchInfo& pi) { return pi.name.empty(); });
+	if (num_cheats)
+		*num_cheats = static_cast<u32>(cheats.size()) + num_unlabelled;
+	if (contents->find("patch=") == std::string::npos || (cheats.empty() && num_unlabelled == 0))
+	{
+		Error::SetString(error, TRANSLATE_STR("Patch", "This file has no cheats for PCSX2 in it. It should have lines starting with \"patch=\"."));
+		return false;
+	}
+
+	// The name has to start with the serial and CRC. Keep the rest, so that files with other cheats aren't replaced.
+	const std::string base_name(Path::GetFileTitle(GetPnachFilename(serial, crc, true)));
+	const std::string file_title(Path::GetFileTitle(path));
+	const std::string new_title =
+		StringUtil::StartsWithNoCase(file_title, base_name) ? file_title : fmt::format("{}_{}", base_name, file_title);
+	const std::string destination = Path::Combine(EmuFolders::Cheats, Path::SanitizeFileName(new_title) + ".pnach");
+	if (FileSystem::FileExists(destination.c_str()))
+	{
+		// Nothing to do when it's the file which is already used.
+		if (FileSystem::ReadFileToString(destination.c_str()) == contents)
+			return true;
+
+		if (!FileSystem::RenamePath(destination.c_str(), (destination + ".bak").c_str(), error))
+			return false;
+	}
+
+	Console.WriteLn(Color_Green, fmt::format("Patch: Importing cheats from {} to {}", path, destination));
+	if (!FileSystem::WriteStringToFile(destination.c_str(), *contents))
+	{
+		Error::SetString(error, TRANSLATE_STR("Patch", "The file can't be copied to the cheats folder."));
+		return false;
+	}
+
+	return true;
 }
 
 void Patch::ReloadEnabledLists()

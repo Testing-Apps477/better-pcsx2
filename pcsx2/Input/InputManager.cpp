@@ -3,6 +3,8 @@
 
 #include "ImGui/ImGuiManager.h"
 #include "Input/InputManager.h"
+#include "Input/HotkeyFilter.h"
+#include "Host.h"
 #include "Input/InputSource.h"
 #include "SIO/Pad/Pad.h"
 #include "SIO/Sio.h"
@@ -25,6 +27,7 @@
 #include <mutex>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 #include <variant>
 #include <vector>
 
@@ -60,6 +63,7 @@ struct InputBinding
 {
 	InputBindingKey keys[MAX_KEYS_PER_BINDING] = {};
 	InputEventHandler handler;
+	bool is_hotkey = false;
 	u8 num_keys = 0;
 	u8 full_mask = 0;
 	u8 current_mask = 0;
@@ -101,7 +105,8 @@ namespace InputManager
 	static std::shared_ptr<InputBinding> AddBinding(const std::string_view binding, const InputEventHandler& handler);
 	// Will also apply SDL2-SDL3 migrations and update the provided section & key
 	static void AddBindings(const std::vector<std::string>& bindings, const InputEventHandler& handler,
-		InputBindingInfo::Type binding_type, SettingsInterface& si, const char* section, const char* key, bool is_profile);
+		InputBindingInfo::Type binding_type, SettingsInterface& si, const char* section, const char* key, bool is_profile,
+		bool is_hotkey = false);
 	static bool ParseBindingAndGetSource(const std::string_view binding, InputBindingKey* key, InputSource** source);
 
 	static bool IsAxisHandler(const InputEventHandler& handler);
@@ -117,6 +122,10 @@ namespace InputManager
 	static bool PreprocessEvent(InputBindingKey key, float value, GenericInputBinding generic_key,
 		GenericInputBinding axis_neg_key, GenericInputBinding axis_pos_key);
 	static bool ProcessEvent(InputBindingKey key, float value, bool skip_button_handlers);
+	static void InvokeAxisHandlers(InputBindingKey key, float value, bool skip_button_handlers);
+	static double GetHotkeyFilterTime();
+	static void SetupHotkeyFilter(SettingsInterface& si);
+	static void UpdateHotkeyFilter();
 
 	static float s_pad_requested_large_intensity[Pad::NUM_CONTROLLER_PORTS + USB::NUM_PORTS] = {};
 	static float s_pad_requested_small_intensity[Pad::NUM_CONTROLLER_PORTS + USB::NUM_PORTS] = {};
@@ -135,6 +144,7 @@ using VibrationBindingArray = std::vector<PadVibrationBinding>;
 static BindingMap s_binding_map;
 static VibrationBindingArray s_pad_vibration_array;
 static std::mutex s_binding_map_write_lock;
+static HotkeyFilter s_hotkey_filter;
 
 // Reverse lookups for controller navigation; user bindings take priority over static defaults.
 using ControllerButtonGenericMap = std::unordered_map<InputBindingKey, GenericInputBinding, InputBindingKeyHash>;
@@ -607,7 +617,7 @@ std::shared_ptr<InputBinding> InputManager::AddBinding(const std::string_view bi
 }
 
 void InputManager::AddBindings(const std::vector<std::string>& bindings, const InputEventHandler& handler,
-	InputBindingInfo::Type binding_type, SettingsInterface& si, const char* section, const char* key, bool is_profile)
+	InputBindingInfo::Type binding_type, SettingsInterface& si, const char* section, const char* key, bool is_profile, bool is_hotkey)
 {
 	std::vector<std::shared_ptr<InputBinding>> ibindings;
 
@@ -616,6 +626,8 @@ void InputManager::AddBindings(const std::vector<std::string>& bindings, const I
 	{
 		std::shared_ptr<InputBinding> ibinding = AddBinding(binding, handler);
 		ibindings.push_back(ibinding);
+		if (ibinding)
+			ibinding->is_hotkey = is_hotkey;
 
 		if (ibinding)
 		{
@@ -872,7 +884,7 @@ void InputManager::AddHotkeyBindings(SettingsInterface& si, bool is_profile)
 			if (bindings.empty())
 				continue;
 
-			AddBindings(bindings, InputButtonEventHandler{hotkey->handler}, InputBindingInfo::Type::Button, si, "Hotkeys", hotkey->name, is_profile);
+			AddBindings(bindings, InputButtonEventHandler{hotkey->handler}, InputBindingInfo::Type::Button, si, "Hotkeys", hotkey->name, is_profile, true);
 		}
 	}
 }
@@ -1119,19 +1131,115 @@ bool InputManager::InvokeEvents(InputBindingKey key, float value, GenericInputBi
 	return ProcessEvent(key, value, skip_button_handlers);
 }
 
+static float GetValueForBindingKey(const InputBindingKey& binding_key, float value)
+{
+	float value_to_pass = 0.0f;
+	switch (binding_key.modifier)
+	{
+		case InputModifier::None:
+			if (value > 0.0f)
+				value_to_pass = value;
+			break;
+		case InputModifier::Negate:
+			if (value < 0.0f)
+				value_to_pass = -value;
+			break;
+		case InputModifier::FullAxis:
+			value_to_pass = value * 0.5f + 0.5f;
+			break;
+	}
+
+	// handle inverting, needed for some wheels.
+	return binding_key.invert ? (1.0f - value_to_pass) : value_to_pass;
+}
+
+void InputManager::InvokeAxisHandlers(InputBindingKey key, float value, bool skip_button_handlers)
+{
+	const InputBindingKey masked_key = key.MaskDirection();
+	const auto range = s_binding_map.equal_range(masked_key);
+	for (auto it = range.first; it != range.second; ++it)
+	{
+		InputBinding* binding = it->second.get();
+		if (!IsAxisHandler(binding->handler))
+			continue;
+
+		// find the key which matches us
+		for (u32 i = 0; i < binding->num_keys; i++)
+		{
+			if (binding->keys[i].MaskDirection() != masked_key)
+				continue;
+
+			// axes are fired regardless of a state change, unless they're zero
+			// (but going from not-zero to zero will still fire, because of the full state)
+			const float value_to_pass = GetValueForBindingKey(binding->keys[i], value);
+			if (value_to_pass >= 0.0f && (!skip_button_handlers || value_to_pass == 0.0f))
+				std::get<InputAxisEventHandler>(binding->handler)(key, value_to_pass);
+
+			// bail out, since we shouldn't have the same key twice in the chord
+			break;
+		}
+	}
+}
+
+double InputManager::GetHotkeyFilterTime()
+{
+	return Common::Timer::ConvertValueToSeconds(Common::Timer::GetCurrentValue());
+}
+
+void InputManager::SetupHotkeyFilter(SettingsInterface& si)
+{
+	s_hotkey_filter.BeginReload();
+
+	for (const std::string& binding : si.GetStringList("Hotkeys", HOTKEY_HOLD_BUTTON_NAME))
+	{
+		const std::vector<std::string_view> parts(SplitChord(binding));
+		if (parts.size() != 1)
+			continue;
+		if (const std::optional<InputBindingKey> key = ParseInputBindingKey(parts[0]))
+			s_hotkey_filter.AddHoldKey(key.value());
+	}
+
+	// Chords are in the map once for each key.
+	std::unordered_set<const InputBinding*> added;
+	for (const auto& [key, binding] : s_binding_map)
+	{
+		if (binding->is_hotkey && added.insert(binding.get()).second)
+			s_hotkey_filter.AddHotkey(binding->keys, binding->num_keys);
+	}
+}
+
+void InputManager::UpdateHotkeyFilter()
+{
+	std::vector<HotkeyFilter::Change> changes;
+	s_hotkey_filter.Update(GetHotkeyFilterTime(), changes);
+	for (const HotkeyFilter::Change& change : changes)
+		InvokeAxisHandlers(change.key, change.value, false);
+}
+
 bool InputManager::ProcessEvent(InputBindingKey key, float value, bool skip_button_handlers)
 {
+	// Buttons which are part of a hotkey don't reach the game. This has to see every event.
+	std::vector<HotkeyFilter::Change> changes;
+	const float game_value = s_hotkey_filter.ProcessEvent(key, value, skip_button_handlers, GetHotkeyFilterTime(), changes);
+	for (const HotkeyFilter::Change& change : changes)
+		InvokeAxisHandlers(change.key, change.value, false);
+
 	// find all the bindings associated with this key
 	const InputBindingKey masked_key = key.MaskDirection();
 	const auto range = s_binding_map.equal_range(masked_key);
 	if (range.first == s_binding_map.end())
 		return false;
 
+	// Pads and USB devices. Hotkeys come afterwards, because they can reload the bindings.
+	InvokeAxisHandlers(key, game_value, skip_button_handlers);
+
 	// Now we can actually fire/activate bindings.
 	u32 min_num_keys = 0;
 	for (auto it = range.first; it != range.second; ++it)
 	{
 		InputBinding* binding = it->second.get();
+		if (IsAxisHandler(binding->handler))
+			continue;
 
 		// find the key which matches us
 		for (u32 i = 0; i < binding->num_keys; i++)
@@ -1143,33 +1251,13 @@ bool InputManager::ProcessEvent(InputBindingKey key, float value, bool skip_butt
 			const bool negative = binding->keys[i].modifier == InputModifier::Negate;
 			const bool new_state = (negative ? (value < 0.0f) : (value > 0.0f));
 
-			float value_to_pass = 0.0f;
-			switch (binding->keys[i].modifier)
-			{
-				case InputModifier::None:
-					if (value > 0.0f)
-						value_to_pass = value;
-					break;
-				case InputModifier::Negate:
-					if (value < 0.0f)
-						value_to_pass = -value;
-					break;
-				case InputModifier::FullAxis:
-					value_to_pass = value * 0.5f + 0.5f;
-					break;
-			}
+			const float value_to_pass = GetValueForBindingKey(binding->keys[i], value);
 
-			// handle inverting, needed for some wheels.
-			value_to_pass = binding->keys[i].invert ? (1.0f - value_to_pass) : value_to_pass;
-
-			// axes are fired regardless of a state change, unless they're zero
-			// (but going from not-zero to zero will still fire, because of the full state)
 			// for buttons, we can use the state of the last chord key, because it'll be 1 on press,
 			// and 0 on release (when the full state changes).
-			if (IsAxisHandler(binding->handler))
+			if (new_state && binding->is_hotkey && !s_hotkey_filter.CanActivate(binding->keys, binding->num_keys))
 			{
-				if (value_to_pass >= 0.0f && (!skip_button_handlers || value_to_pass == 0.0f))
-					std::get<InputAxisEventHandler>(binding->handler)(key, value_to_pass);
+				// This device has a button which has to be held for its hotkeys.
 			}
 			else if (binding->num_keys >= min_num_keys)
 			{
@@ -1233,6 +1321,8 @@ bool InputManager::ProcessEvent(InputBindingKey key, float value, bool skip_butt
 
 void InputManager::ClearBindStateFromSource(InputBindingKey key)
 {
+	s_hotkey_filter.ReleaseSource(key);
+
 	// Why are we doing it this way? Because any of the bindings could cause a reload and invalidate our iterators :(.
 	// Axis handlers should be fine, so we'll do those as a first pass.
 	for (const auto& [match_key, binding] : s_binding_map)
@@ -1446,6 +1536,8 @@ void InputManager::OnInputDeviceConnected(const std::string_view identifier, con
 	if (VMManager::HasValidVM())
 		USB::InputDeviceConnected(identifier);
 
+	// Not from here, because this can close and reopen the sources.
+	Host::RunOnCPUThread(&VMManager::UpdateControllerInputProfile);
 	Host::OnInputDeviceConnected(identifier, device_name);
 }
 
@@ -1454,6 +1546,7 @@ void InputManager::OnInputDeviceDisconnected(const InputBindingKey key, const st
 	if (VMManager::HasValidVM())
 		USB::InputDeviceDisconnected(identifier);
 
+	Host::RunOnCPUThread(&VMManager::UpdateControllerInputProfile);
 	Host::OnInputDeviceDisconnected(key, identifier);
 }
 
@@ -1673,6 +1766,8 @@ void InputManager::ReloadBindings(SettingsInterface& si, SettingsInterface& bind
 	for (u32 port = 0; port < USB::NUM_PORTS; port++)
 		AddUSBBindings(binding_si, port, is_binding_profile);
 
+	SetupHotkeyFilter(hotkey_binding_si);
+
 	UpdateHostMouseMode();
 }
 
@@ -1736,6 +1831,7 @@ void InputManager::PollSources()
 	}
 
 	GenerateRelativeMouseEvents();
+	UpdateHotkeyFilter();
 
 	if (VMManager::GetState() == VMState::Running && !s_pad_vibration_array.empty())
 		UpdateContinuedVibration();
@@ -1751,7 +1847,7 @@ std::vector<std::pair<std::string, std::string>> InputManager::EnumerateDevices(
 
 	for (u32 i = FIRST_EXTERNAL_INPUT_SOURCE; i < LAST_EXTERNAL_INPUT_SOURCE; i++)
 	{
-		if (s_input_sources[i]->IsInitialized())
+		if (s_input_sources[i] && s_input_sources[i]->IsInitialized())
 		{
 			std::vector<std::pair<std::string, std::string>> devs(s_input_sources[i]->EnumerateDevices());
 			if (ret.empty())
@@ -1836,6 +1932,57 @@ InputManager::GenericInputBindingMapping InputManager::GetGenericBindingMapping(
 	}
 
 	return mapping;
+}
+
+bool InputManager::SetControllerHotkeys(SettingsInterface& si, const std::string_view device)
+{
+	static constexpr std::pair<const char*, GenericInputBinding> layout[] = {
+		{HOTKEY_HOLD_BUTTON_NAME, GenericInputBinding::Select},
+		{"OpenQuickMenu", GenericInputBinding::Triangle},
+		{"TogglePause", GenericInputBinding::Cross},
+		{"Screenshot", GenericInputBinding::Square},
+		{"ToggleTurbo", GenericInputBinding::R2},
+		{"SaveStateToSlot", GenericInputBinding::R1},
+		{"LoadStateFromSlot", GenericInputBinding::L1},
+		{"PreviousSaveStateSlot", GenericInputBinding::DPadLeft},
+		{"NextSaveStateSlot", GenericInputBinding::DPadRight},
+		{"ShutdownVM", GenericInputBinding::Start},
+	};
+
+	const GenericInputBindingMapping mapping(GetGenericBindingMapping(device));
+	if (std::none_of(mapping.begin(), mapping.end(), [](const auto& it) { return it.first == GenericInputBinding::Select; }))
+		return false;
+
+	const std::string prefix(fmt::format("{}/", device));
+	for (const HotkeyInfo* hotkey : GetHotkeyList())
+	{
+		std::vector<std::string> bindings(si.GetStringList("Hotkeys", hotkey->name));
+		const size_t removed = std::erase_if(bindings, [&prefix](const std::string& it) { return it.starts_with(prefix); });
+
+		bool added = false;
+		for (const auto& [name, button] : layout)
+		{
+			if (std::strcmp(name, hotkey->name) != 0)
+				continue;
+
+			const auto it = std::find_if(mapping.begin(), mapping.end(), [button](const auto& it) { return it.first == button; });
+			if (it != mapping.end())
+			{
+				bindings.push_back(it->second);
+				added = true;
+			}
+		}
+
+		if (removed == 0 && !added)
+			continue;
+
+		if (bindings.empty())
+			si.DeleteValue("Hotkeys", hotkey->name);
+		else
+			si.SetStringList("Hotkeys", hotkey->name, bindings);
+	}
+
+	return true;
 }
 
 bool InputManager::IsInputSourceEnabled(SettingsInterface& si, InputSourceType type)

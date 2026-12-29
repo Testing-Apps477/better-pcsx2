@@ -16,6 +16,7 @@
 #include "Input/InputManager.h"
 #include "MTGS.h"
 #include "Patch.h"
+#include "SoundEffect.h"
 #include "USB/USB.h"
 #include "VMManager.h"
 #include "ps2/BiosTools.h"
@@ -1824,9 +1825,9 @@ void FullscreenUI::PopulatePatchesAndCheatsList(const std::string_view serial, u
 	s_game_patch_list = Patch::GetPatchInfo(serial, crc, false, show_all_patches, nullptr);
 	sort_patches(s_game_patch_list);
 	s_game_cheats_list = Patch::GetPatchInfo(serial, crc, true, show_all_cheats, &s_game_cheat_unlabelled_count);
-	sort_patches(s_game_cheats_list);
 
 	pxAssert(s_game_settings_interface);
+	Patch::SortCheats(&s_game_cheats_list, *s_game_settings_interface);
 	s_enabled_game_patch_cache = s_game_settings_interface->GetStringList(Patch::PATCHES_CONFIG_SECTION, Patch::PATCH_ENABLE_CONFIG_KEY);
 	s_enabled_game_cheat_cache = s_game_settings_interface->GetStringList(Patch::CHEATS_CONFIG_SECTION, Patch::PATCH_ENABLE_CONFIG_KEY);
 }
@@ -3584,6 +3585,14 @@ void FullscreenUI::DrawGraphicsPostProcessingSettings(SettingsInterface* bsi)
 			"ShadeBoost_Gamma", 50, 1, 100, "%d", shadeboost_active);
 		DrawIntRangeSetting(bsi, FSUI_ICONSTR(ICON_FA_DROPLET, "Saturation"), FSUI_CSTR("Adjusts saturation. 50 is normal."), "EmuCore/GS",
 			"ShadeBoost_Saturation", 50, 1, 100, "%d", shadeboost_active);
+		DrawIntRangeSetting(bsi, FSUI_ICONSTR(ICON_FA_DROPLET, "Vibrance"), FSUI_CSTR("Makes dull colors stronger, and leaves strong colors mostly as they are. 0 is off."), "EmuCore/GS",
+			"ShadeBoost_Vibrance", 0, 0, 100, "%d", shadeboost_active);
+		DrawIntRangeSetting(bsi, FSUI_ICONSTR(ICON_FA_SUN, "Bloom"), FSUI_CSTR("Adds a glow around bright parts of the picture. 0 is off."), "EmuCore/GS",
+			"ShadeBoost_Bloom", 0, 0, 100, "%d", shadeboost_active);
+		DrawIntRangeSetting(bsi, FSUI_ICONSTR(ICON_FA_LIGHTBULB, "Tone Mapping"), FSUI_CSTR("Changes light and dark like film does, for softer highlights and deeper shadows. 0 is off."), "EmuCore/GS",
+			"ShadeBoost_ToneMapping", 0, 0, 100, "%d", shadeboost_active);
+		DrawIntRangeSetting(bsi, FSUI_ICONSTR(ICON_FA_CROP, "Vignette"), FSUI_CSTR("Darkens the edges of the picture. 0 is off."), "EmuCore/GS",
+			"ShadeBoost_Vignette", 0, 0, 100, "%d", shadeboost_active);
 
 		static constexpr const char* s_tv_shaders[] = {
 			FSUI_NSTR("None (Default)"),
@@ -5297,6 +5306,24 @@ void FullscreenUI::DrawAchievementsSettingsPage()
 		DrawIntRangeSetting(bsi, FSUI_ICONSTR(ICON_FA_CLOCK, "Leaderboard Notification Duration"),
 			FSUI_CSTR("Determines the display duration for leaderboard notification popups."), "Achievements", "LeaderboardsDuration", 10, 3, 30,
 			"%d seconds", leaderboard_notifications_enabled);
+		DrawIntRangeSetting(bsi, FSUI_ICONSTR(ICON_FA_MAXIMIZE, "Notification Size"),
+			FSUI_CSTR("Changes how large the popups are."), "Achievements", "NotificationScale",
+			Pcsx2Config::AchievementsOptions::DEFAULT_NOTIFICATION_SCALE, Pcsx2Config::AchievementsOptions::MINIMUM_NOTIFICATION_SCALE,
+			Pcsx2Config::AchievementsOptions::MAXIMUM_NOTIFICATION_SCALE, "%d%%", enabled);
+		DrawIntRangeSetting(bsi, FSUI_ICONSTR(ICON_FA_DROPLET, "Notification Opacity"),
+			FSUI_CSTR("Changes how much of the game can be seen through the popups."), "Achievements", "NotificationOpacity",
+			Pcsx2Config::AchievementsOptions::DEFAULT_NOTIFICATION_OPACITY, Pcsx2Config::AchievementsOptions::MINIMUM_NOTIFICATION_OPACITY,
+			Pcsx2Config::AchievementsOptions::MAXIMUM_NOTIFICATION_OPACITY, "%d%%", enabled);
+
+		if (MenuButton(FSUI_ICONSTR(ICON_FA_EYE, "Preview Achievement Popup"),
+				FSUI_CSTR("Shows a sample unlock popup and plays its sound."), enabled))
+			Host::RunOnCPUThread([]() { Achievements::ShowPreview(Achievements::PreviewType::Unlock); });
+		if (MenuButton(FSUI_ICONSTR(ICON_FA_EYE, "Preview Set Completion Popup"),
+				FSUI_CSTR("Shows a sample set completion popup and plays its sound."), enabled))
+			Host::RunOnCPUThread([]() { Achievements::ShowPreview(Achievements::PreviewType::Complete); });
+		if (MenuButton(FSUI_ICONSTR(ICON_FA_EYE, "Preview Leaderboard Popup"),
+				FSUI_CSTR("Shows a sample leaderboard popup and plays its sound."), enabled))
+			Host::RunOnCPUThread([]() { Achievements::ShowPreview(Achievements::PreviewType::Leaderboard); });
 	}
 
 	MenuHeading(FSUI_CSTR("Overlay Settings"));
@@ -5340,7 +5367,7 @@ void FullscreenUI::DrawAchievementsSettingsPage()
 					else if (index == 1)
 					{
 						const TinyString preview_path = bsi->GetTinyStringValue("Achievements", key.c_str(), default_path.c_str());
-						if (!Common::PlaySoundAsync(preview_path.c_str()))
+						if (!SoundEffect::Play(preview_path.c_str()))
 						{
 							ShowToast(ICON_FA_TRIANGLE_EXCLAMATION,
 								fmt::format(FSUI_FSTR("Failed to preview sound:\n{}"),
@@ -5370,6 +5397,8 @@ void FullscreenUI::DrawAchievementsSettingsPage()
 			FSUI_ICONSTR(ICON_FA_FOLDER_OPEN, "Select Achievement Unlock Sound"));
 		draw_sound_setting(FSUI_ICONSTR(ICON_FA_MUSIC, "Leaderboard Submit Sound"), "LBSubmitSoundName",
 			"sounds/achievements/lbsubmit.wav", FSUI_ICONSTR(ICON_FA_FOLDER_OPEN, "Select Leaderboard Submit Sound"));
+		draw_sound_setting(FSUI_ICONSTR(ICON_FA_MUSIC, "Set Completion Sound"), "CompleteSoundName",
+			"sounds/achievements/complete.wav", FSUI_ICONSTR(ICON_FA_FOLDER_OPEN, "Select Set Completion Sound"));
 	}
 
 	EndMenuButtons();
@@ -6610,6 +6639,10 @@ TRANSLATE_NOOP("FullscreenUI", "Adjusts brightness. 50 is normal.");
 TRANSLATE_NOOP("FullscreenUI", "Adjusts contrast. 50 is normal.");
 TRANSLATE_NOOP("FullscreenUI", "Adjusts gamma. 50 is normal.");
 TRANSLATE_NOOP("FullscreenUI", "Adjusts saturation. 50 is normal.");
+TRANSLATE_NOOP("FullscreenUI", "Makes dull colors stronger, and leaves strong colors mostly as they are. 0 is off.");
+TRANSLATE_NOOP("FullscreenUI", "Adds a glow around bright parts of the picture. 0 is off.");
+TRANSLATE_NOOP("FullscreenUI", "Changes light and dark like film does, for softer highlights and deeper shadows. 0 is off.");
+TRANSLATE_NOOP("FullscreenUI", "Darkens the edges of the picture. 0 is off.");
 TRANSLATE_NOOP("FullscreenUI", "Applies a shader which replicates the visual effects of different styles of television sets.");
 TRANSLATE_NOOP("FullscreenUI", "Screenshot Capture Setup");
 TRANSLATE_NOOP("FullscreenUI", "Determines the resolution at which screenshots will be saved.");
@@ -6741,6 +6774,11 @@ TRANSLATE_NOOP("FullscreenUI", "Plays sound effects for events such as achieveme
 TRANSLATE_NOOP("FullscreenUI", "Determines where achievement/leaderboard notification popups are positioned on the screen.");
 TRANSLATE_NOOP("FullscreenUI", "Determines the display duration for achievement unlock popups.");
 TRANSLATE_NOOP("FullscreenUI", "Determines the display duration for leaderboard notification popups.");
+TRANSLATE_NOOP("FullscreenUI", "Changes how large the popups are.");
+TRANSLATE_NOOP("FullscreenUI", "Changes how much of the game can be seen through the popups.");
+TRANSLATE_NOOP("FullscreenUI", "Shows a sample unlock popup and plays its sound.");
+TRANSLATE_NOOP("FullscreenUI", "Shows a sample set completion popup and plays its sound.");
+TRANSLATE_NOOP("FullscreenUI", "Shows a sample leaderboard popup and plays its sound.");
 TRANSLATE_NOOP("FullscreenUI", "Overlay Settings");
 TRANSLATE_NOOP("FullscreenUI", "Shows icons in the screen when a challenge/primed achievement is active.");
 TRANSLATE_NOOP("FullscreenUI", "Shows icons in the screen when leaderboard tracking is active.");
@@ -7258,6 +7296,10 @@ TRANSLATE_NOOP("FullscreenUI", "Brightness");
 TRANSLATE_NOOP("FullscreenUI", "Contrast");
 TRANSLATE_NOOP("FullscreenUI", "Gamma");
 TRANSLATE_NOOP("FullscreenUI", "Saturation");
+TRANSLATE_NOOP("FullscreenUI", "Vibrance");
+TRANSLATE_NOOP("FullscreenUI", "Bloom");
+TRANSLATE_NOOP("FullscreenUI", "Tone Mapping");
+TRANSLATE_NOOP("FullscreenUI", "Vignette");
 TRANSLATE_NOOP("FullscreenUI", "TV Shader");
 TRANSLATE_NOOP("FullscreenUI", "Screenshot Resolution");
 TRANSLATE_NOOP("FullscreenUI", "Screenshot Format");
@@ -7368,6 +7410,11 @@ TRANSLATE_NOOP("FullscreenUI", "Enable Sound Effects");
 TRANSLATE_NOOP("FullscreenUI", "Notification Position");
 TRANSLATE_NOOP("FullscreenUI", "Unlock Notification Duration");
 TRANSLATE_NOOP("FullscreenUI", "Leaderboard Notification Duration");
+TRANSLATE_NOOP("FullscreenUI", "Notification Size");
+TRANSLATE_NOOP("FullscreenUI", "Notification Opacity");
+TRANSLATE_NOOP("FullscreenUI", "Preview Achievement Popup");
+TRANSLATE_NOOP("FullscreenUI", "Preview Set Completion Popup");
+TRANSLATE_NOOP("FullscreenUI", "Preview Leaderboard Popup");
 TRANSLATE_NOOP("FullscreenUI", "Enable In-Game Overlays");
 TRANSLATE_NOOP("FullscreenUI", "Enable In-Game Leaderboard Overlays");
 TRANSLATE_NOOP("FullscreenUI", "Overlay Position");
@@ -7380,6 +7427,8 @@ TRANSLATE_NOOP("FullscreenUI", "Achievement Unlock Sound");
 TRANSLATE_NOOP("FullscreenUI", "Select Achievement Unlock Sound");
 TRANSLATE_NOOP("FullscreenUI", "Leaderboard Submit Sound");
 TRANSLATE_NOOP("FullscreenUI", "Select Leaderboard Submit Sound");
+TRANSLATE_NOOP("FullscreenUI", "Set Completion Sound");
+TRANSLATE_NOOP("FullscreenUI", "Select Set Completion Sound");
 TRANSLATE_NOOP("FullscreenUI", "Reset Controller Settings");
 TRANSLATE_NOOP("FullscreenUI", "Load Profile");
 TRANSLATE_NOOP("FullscreenUI", "Save Profile");

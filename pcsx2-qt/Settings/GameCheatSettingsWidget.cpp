@@ -10,11 +10,16 @@
 
 #include "pcsx2/Patch.h"
 
+#include "common/Error.h"
 #include "common/HeterogeneousContainers.h"
 
 #include <QtCore/QSortFilterProxyModel>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QStandardItemModel>
+#include <QtWidgets/QFileDialog>
+#include <QtWidgets/QMenu>
+#include <QtWidgets/QMessageBox>
+#include <QtWidgets/QScrollBar>
 
 GameCheatSettingsWidget::GameCheatSettingsWidget(SettingsWindow* settings_dialog, QWidget* parent)
 	: SettingsWidget(settings_dialog, parent)
@@ -52,6 +57,9 @@ GameCheatSettingsWidget::GameCheatSettingsWidget(SettingsWindow* settings_dialog
 	connect(m_ui.cheatList, &QTreeView::doubleClicked, this, &GameCheatSettingsWidget::onCheatListItemDoubleClicked);
 	connect(m_model, &QStandardItemModel::itemChanged, this, &GameCheatSettingsWidget::onCheatListItemChanged);
 	connect(m_ui.reloadCheats, &QPushButton::clicked, this, &GameCheatSettingsWidget::onReloadClicked);
+	connect(m_ui.loadCheatFile, &QPushButton::clicked, this, &GameCheatSettingsWidget::onLoadCheatFileClicked);
+	m_ui.cheatList->setContextMenuPolicy(Qt::CustomContextMenu);
+	connect(m_ui.cheatList, &QTreeView::customContextMenuRequested, this, &GameCheatSettingsWidget::onCheatListContextMenuRequested);
 	connect(m_ui.enableAll, &QPushButton::clicked, this, [this]() { setStateForAll(true); });
 	connect(m_ui.disableAll, &QPushButton::clicked, this, [this]() { setStateForAll(false); });
 	connect(m_ui.allCRCsCheckbox, &QCheckBox::checkStateChanged, this, &GameCheatSettingsWidget::onReloadClicked);
@@ -63,6 +71,8 @@ GameCheatSettingsWidget::GameCheatSettingsWidget(SettingsWindow* settings_dialog
 
 	dialog()->registerWidgetHelp(m_ui.enableCheats, tr("Enable Cheats"), tr("Unchecked"),
 		tr("Enables loading cheats from pnach files."));
+	dialog()->registerWidgetHelp(m_ui.loadCheatFile, tr("Load Cheat File"), tr("None"),
+		tr("Copies a .pnach file to the cheats folder with the name this game needs. Right-click a cheat in the list to make it a favorite or to move it."));
 	dialog()->registerWidgetHelp(m_ui.allCRCsCheckbox, tr("Show Cheats For All CRCs"), tr("Checked"),
 		tr("Toggles scanning patch files for all CRCs of the game. With this enabled available patches for the game serial with different CRCs will also be loaded."));
 }
@@ -147,6 +157,92 @@ void GameCheatSettingsWidget::onReloadClicked()
 	g_emu_thread->reloadPatches();
 }
 
+void GameCheatSettingsWidget::onLoadCheatFileClicked()
+{
+	const QString path = QFileDialog::getOpenFileName(
+		QtUtils::GetRootWidget(this), tr("Load Cheat File"), QString(), tr("Cheat Files (*.pnach)"));
+	if (path.isEmpty())
+		return;
+
+	Error error;
+	u32 num_cheats = 0;
+	if (!Patch::ImportCheatFile(QDir::toNativeSeparators(path).toStdString(), dialog()->getSerial(), dialog()->getDiscCRC(), &num_cheats, &error))
+	{
+		QMessageBox::critical(
+			QtUtils::GetRootWidget(this), tr("Load Cheat File"), QString::fromStdString(error.GetDescription()));
+		return;
+	}
+
+	onReloadClicked();
+	QMessageBox::information(QtUtils::GetRootWidget(this), tr("Load Cheat File"),
+		tr("%n cheat(s) loaded. Tick the ones that you want to use.", nullptr, static_cast<int>(num_cheats)));
+}
+
+void GameCheatSettingsWidget::onCheatListContextMenuRequested(const QPoint& pos)
+{
+	const QModelIndex source_index = m_model_proxy->mapToSource(m_ui.cheatList->indexAt(pos));
+	QStandardItem* item = m_model->itemFromIndex(source_index.siblingAtColumn(0));
+	if (!item || !item->data(NAME_ROLE).isValid())
+		return;
+
+	const std::string name = item->data(NAME_ROLE).toString().toStdString();
+	SettingsInterface* si = dialog()->getSettingsInterface();
+	const std::vector<std::string> favorites = si->GetStringList(Patch::CHEATS_CONFIG_SECTION, Patch::CHEAT_FAVORITE_CONFIG_KEY);
+	const bool favorite = std::find(favorites.begin(), favorites.end(), name) != favorites.end();
+
+	QMenu menu(this);
+	const QAction* favorite_action = menu.addAction(favorite ? tr("Remove From Favorites") : tr("Add To Favorites"));
+	menu.addSeparator();
+	QAction* up_action = menu.addAction(tr("Move Up"));
+	QAction* down_action = menu.addAction(tr("Move Down"));
+	up_action->setEnabled(moveCheat(name, -1, true));
+	down_action->setEnabled(moveCheat(name, 1, true));
+
+	const QAction* action = menu.exec(m_ui.cheatList->viewport()->mapToGlobal(pos));
+	if (!action)
+		return;
+
+	if (action == favorite_action)
+		Patch::SetCheatFavorite(*si, name, !favorite);
+	else
+		moveCheat(name, (action == up_action) ? -1 : 1, false);
+	saveAndRefreshList();
+}
+
+bool GameCheatSettingsWidget::moveCheat(const std::string& name, int direction, bool only_check)
+{
+	SettingsInterface* si = dialog()->getSettingsInterface();
+	const std::vector<std::string> favorites = si->GetStringList(Patch::CHEATS_CONFIG_SECTION, Patch::CHEAT_FAVORITE_CONFIG_KEY);
+	const auto is_favorite = [&favorites](const std::string& it) {
+		return std::find(favorites.begin(), favorites.end(), it) != favorites.end();
+	};
+
+	const auto it = std::find_if(m_patches.begin(), m_patches.end(), [&name](const Patch::PatchInfo& pi) { return pi.name == name; });
+	if (it == m_patches.end())
+		return false;
+
+	// Groups are shown as folders here, so skip over the cheats that are in another one.
+	const int index = static_cast<int>(std::distance(m_patches.begin(), it));
+	for (int other = index + direction; other >= 0 && other < static_cast<int>(m_patches.size()); other += direction)
+	{
+		if (m_patches[other].GetNameParentPart() == it->GetNameParentPart() && is_favorite(m_patches[other].name) == is_favorite(name))
+			return only_check || Patch::MoveCheat(*si, m_patches, name, other - index);
+	}
+
+	return false;
+}
+
+void GameCheatSettingsWidget::saveAndRefreshList()
+{
+	dialog()->getSettingsInterface()->Save();
+	g_emu_thread->reloadGameSettings();
+
+	const int scroll_position = m_ui.cheatList->verticalScrollBar()->value();
+	reloadList();
+	m_ui.cheatList->expandAll();
+	m_ui.cheatList->verticalScrollBar()->setValue(scroll_position);
+}
+
 void GameCheatSettingsWidget::updateListEnabled()
 {
 	const bool cheats_enabled = dialog()->getEffectiveBoolValue("EmuCore", "EnableCheats", false);
@@ -154,6 +250,7 @@ void GameCheatSettingsWidget::updateListEnabled()
 	m_ui.enableAll->setEnabled(cheats_enabled);
 	m_ui.disableAll->setEnabled(cheats_enabled);
 	m_ui.reloadCheats->setEnabled(cheats_enabled);
+	m_ui.loadCheatFile->setEnabled(cheats_enabled && !dialog()->getSerial().empty());
 	m_ui.allCRCsCheckbox->setEnabled(cheats_enabled && !dialog()->getSerial().empty());
 	m_ui.searchText->setEnabled(cheats_enabled);
 }
@@ -161,7 +258,8 @@ void GameCheatSettingsWidget::updateListEnabled()
 void GameCheatSettingsWidget::disableAllCheats()
 {
 	SettingsInterface* si = dialog()->getSettingsInterface();
-	si->ClearSection(Patch::CHEATS_CONFIG_SECTION);
+	// Keeps the favorites and the order.
+	si->DeleteValue(Patch::CHEATS_CONFIG_SECTION, Patch::PATCH_ENABLE_CONFIG_KEY);
 	si->Save();
 }
 
@@ -261,6 +359,9 @@ void GameCheatSettingsWidget::reloadList()
 	u32 num_unlabelled_codes = 0;
 	bool showAllCRCS = m_ui.allCRCsCheckbox->isChecked();
 	m_patches = Patch::GetPatchInfo(dialog()->getSerial(), dialog()->getDiscCRC(), true, showAllCRCS, &num_unlabelled_codes);
+	Patch::SortCheats(&m_patches, *dialog()->getSettingsInterface());
+	const std::vector<std::string> favorites =
+		dialog()->getSettingsInterface()->GetStringList(Patch::CHEATS_CONFIG_SECTION, Patch::CHEAT_FAVORITE_CONFIG_KEY);
 	m_enabled_patches =
 		dialog()->getSettingsInterface()->GetStringList(Patch::CHEATS_CONFIG_SECTION, Patch::PATCH_ENABLE_CONFIG_KEY);
 
@@ -276,6 +377,8 @@ void GameCheatSettingsWidget::reloadList()
 		const std::string_view parent_part = pi.GetNameParentPart();
 		QStandardItem* parent = getTreeViewParent(parent_part);
 		QList<QStandardItem*> items = populateTreeViewRow(pi, enabled);
+		if (std::find(favorites.begin(), favorites.end(), pi.name) != favorites.end())
+			items.front()->setText(QStringLiteral("\u2605 %1").arg(items.front()->text()));
 		if (parent)
 			parent->appendRow(items);
 		else
