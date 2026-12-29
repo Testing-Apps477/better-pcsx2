@@ -2,6 +2,7 @@ add_pcsx2_test(core_test
 	hotkey_filter_tests.cpp
 	save_state_slot_tests.cpp
 	cheat_list_tests.cpp
+	achievement_rules_tests.cpp
 	sound_effect_tests.cpp
 	patch_tests.cpp
 	MockMemoryInterface.h

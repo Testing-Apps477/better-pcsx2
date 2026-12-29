@@ -12,6 +12,8 @@
 #include "pcsx2/Config.h"
 #include "pcsx2/Host.h"
 
+#include "common/Error.h"
+#include "common/Path.h"
 #include "common/StringUtil.h"
 
 #include <QtCore/QDateTime>
@@ -89,6 +91,8 @@ AchievementSettingsWidget::AchievementSettingsWidget(SettingsWindow* settings_di
 	dialog()->registerWidgetHelp(m_ui.spectatorMode, tr("Enable Spectator Mode"), tr("Unchecked"), tr("When enabled, PCSX2 will assume all achievements are locked and not send any unlock notifications to the server."));
 	dialog()->registerWidgetHelp(m_ui.unofficialAchievements, tr("Test Unofficial Achievements"), tr("Unchecked"), tr("When enabled, PCSX2 will list achievements from unofficial sets. Please note that these achievements are not tracked by RetroAchievements, so they unlock every time."));
 
+	dialog()->registerWidgetHelp(m_ui.exportRules, tr("Export Achievement Rules"), tr("N/A"), tr("Saves what each achievement and leaderboard of the running game checks as a file, and opens its folder. This doesn't unlock or change anything."));
+
 	connect(m_ui.enable, &QCheckBox::checkStateChanged, this, &AchievementSettingsWidget::updateEnableState);
 	connect(m_ui.hardcoreMode, &QCheckBox::checkStateChanged, this, &AchievementSettingsWidget::updateEnableState);
 	connect(m_ui.hardcoreMode, &QCheckBox::checkStateChanged, this, &AchievementSettingsWidget::onHardcoreModeStateChanged);
@@ -112,6 +116,7 @@ AchievementSettingsWidget::AchievementSettingsWidget(SettingsWindow* settings_di
 	{
 		connect(m_ui.loginButton, &QPushButton::clicked, this, &AchievementSettingsWidget::onLoginLogoutPressed);
 		connect(m_ui.viewProfile, &QPushButton::clicked, this, &AchievementSettingsWidget::onViewProfilePressed);
+		connect(m_ui.exportRules, &QPushButton::clicked, this, &AchievementSettingsWidget::onExportRulesPressed);
 		connect(g_emu_thread, &EmuThread::onAchievementsRefreshed, this, &AchievementSettingsWidget::onAchievementsRefreshed);
 		updateLoginState();
 
@@ -415,6 +420,24 @@ void AchievementSettingsWidget::onViewProfilePressed()
 void AchievementSettingsWidget::onAchievementsRefreshed(quint32 id, const QString& game_info_string)
 {
 	m_ui.gameInfo->setText(game_info_string);
+
+	const auto lock = Achievements::GetLock();
+	m_ui.exportRules->setEnabled(Achievements::HasAchievements());
+}
+
+void AchievementSettingsWidget::onExportRulesPressed()
+{
+	Error error;
+	const std::string path = Achievements::ExportRules(&error);
+	if (path.empty())
+	{
+		QMessageBox::warning(QtUtils::GetRootWidget(this), tr("Export Achievement Rules"), QString::fromStdString(error.GetDescription()));
+		return;
+	}
+
+	QMessageBox::information(QtUtils::GetRootWidget(this), tr("Export Achievement Rules"),
+		tr("Saved \"%1\".").arg(QtUtils::StringViewToQString(Path::GetFileName(path))));
+	QtUtils::OpenURL(QtUtils::GetRootWidget(this), QUrl::fromLocalFile(QString::fromStdString(Achievements::GetRulesFolder())));
 }
 
 #include "moc_AchievementSettingsWidget.cpp"

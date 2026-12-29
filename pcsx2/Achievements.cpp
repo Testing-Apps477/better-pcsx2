@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "Achievements.h"
+#include "AchievementRules.h"
 #include "BuildVersion.h"
 #include "CDVD/CDVD.h"
 #include "Elfheader.h"
@@ -214,6 +215,8 @@ namespace Achievements
 	static u32 s_game_crc;
 	static rc_client_user_game_summary_t s_game_summary;
 	static u32 s_game_id = 0;
+	/// The answer with the achievements of the current game, for ExportRules().
+	static std::string s_rules_answer;
 
 	static bool s_has_achievements = false;
 	static bool s_has_leaderboards = false;
@@ -764,7 +767,8 @@ uint32_t Achievements::ClientReadMemory(uint32_t address, uint8_t* buffer, uint3
 void Achievements::ClientServerCall(
 	const rc_api_request_t* request, rc_client_server_callback_t callback, void* callback_data, rc_client_t* client)
 {
-	HTTPDownloader::Request::Callback hd_callback = [callback, callback_data](s32 status_code, const std::string& content_type, HTTPDownloader::Request::Data data)
+	const bool is_rules_request = request->post_data && AchievementRules::IsRulesRequest(request->post_data);
+	HTTPDownloader::Request::Callback hd_callback = [callback, callback_data, is_rules_request](s32 status_code, const std::string& content_type, HTTPDownloader::Request::Data data)
 	{
 		const bool is_error = (status_code <= 0);
 		const bool is_retryable =
@@ -780,6 +784,12 @@ void Achievements::ClientServerCall(
 
 		rr.body_length = data.size();
 		rr.body = reinterpret_cast<const char*>(data.data());
+
+		if (is_rules_request && status_code == HTTPDownloader::HTTP_STATUS_OK)
+		{
+			const auto lock = GetLock();
+			s_rules_answer.assign(rr.body, rr.body_length);
+		}
 
 		callback(&rr, callback_data);
 	};
@@ -1180,6 +1190,7 @@ void Achievements::ClearGameInfo()
 	s_active_challenge_indicators = {};
 	s_active_progress_indicator.reset();
 	s_game_id = 0;
+	s_rules_answer = {};
 	s_game_title = {};
 	s_game_icon = {};
 	s_game_icon_url = {};
@@ -1190,6 +1201,47 @@ void Achievements::ClearGameInfo()
 	s_game_summary = {};
 
 	Host::OnAchievementsRefreshed();
+}
+
+std::string Achievements::GetRulesFolder()
+{
+	return Path::Combine(EmuFolders::DataRoot, "achievement rules");
+}
+
+std::string Achievements::ExportRules(Error* error)
+{
+	std::string answer;
+	u32 game_id;
+	{
+		const auto lock = GetLock();
+		game_id = s_game_id;
+		answer = s_rules_answer;
+	}
+	if (game_id == 0)
+	{
+		Error::SetString(error, TRANSLATE_STR("Achievements", "Start a game with achievements first."));
+		return {};
+	}
+
+	// RAIntegration loads the achievements on its own, so there is no answer to use then (needs proper testing on Windows).
+	const std::optional<AchievementRules::Rules> rules = AchievementRules::Parse(answer);
+	if (!rules.has_value() || rules->game_id != game_id)
+	{
+		Error::SetString(error, TRANSLATE_STR("Achievements", "There are no achievement rules for this game."));
+		return {};
+	}
+
+	const std::string folder = GetRulesFolder();
+	if (!FileSystem::EnsureDirectoryExists(folder.c_str(), false, error))
+		return {};
+
+	std::string path = Path::Combine(folder, AchievementRules::GetFileName(*rules));
+	if (!FileSystem::WriteStringToFile(path.c_str(), rules->text))
+	{
+		Error::SetStringFmt(error, TRANSLATE_FS("Achievements", "Could not write to {}."), path);
+		return {};
+	}
+	return path;
 }
 
 void Achievements::ClearGameHash()

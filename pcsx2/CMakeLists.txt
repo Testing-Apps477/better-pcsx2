@@ -64,6 +64,7 @@ endif()
 # Main pcsx2 source
 set(pcsx2Sources
 	Achievements.cpp
+	AchievementRules.cpp
 	SoundEffect.cpp
 	BuildVersion.cpp
 	Cache.cpp
@@ -152,6 +153,7 @@ set(pcsx2Sources
 # Main pcsx2 header
 set(pcsx2Headers
 	Achievements.h
+	AchievementRules.h
 	BuildVersion.h
 	Cache.h
 	Common.h
@@ -1162,6 +1164,7 @@ target_link_libraries(PCSX2_FLAGS INTERFACE
 	cpuinfo
 	cubeb
 	rcheevos
+	rapidjson
 	discord-rpc
 	simpleini
 	freesurround

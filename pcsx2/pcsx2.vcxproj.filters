@@ -1349,6 +1349,9 @@
     <ClCompile Include="Achievements.cpp">
       <Filter>Tools</Filter>
     </ClCompile>
+    <ClCompile Include="AchievementRules.cpp">
+      <Filter>Tools</Filter>
+    </ClCompile>
     <ClCompile Include="Hotkeys.cpp">
       <Filter>Misc</Filter>
     </ClCompile>
@@ -2263,6 +2266,9 @@
       <Filter>Misc</Filter>
     </ClInclude>
     <ClInclude Include="Achievements.h">
+      <Filter>Misc</Filter>
+    </ClInclude>
+    <ClInclude Include="AchievementRules.h">
       <Filter>Misc</Filter>
     </ClInclude>
     <ClInclude Include="Input\HotkeyFilter.h">
