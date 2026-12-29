@@ -124,6 +124,7 @@ namespace Patch
 	const char* PATCH_DISABLE_CONFIG_KEY = "Disable";
 	const char* CHEAT_FAVORITE_CONFIG_KEY = "Favorite";
 	const char* CHEAT_ORDER_CONFIG_KEY = "Order";
+	const char* CHEAT_HIDDEN_CONFIG_KEY = "Hidden";
 
 	static zip_t* s_patches_zip;
 	static std::vector<PatchGroup> s_gamedb_patches;
@@ -606,6 +607,14 @@ void Patch::SetCheatFavorite(SettingsInterface& si, const std::string& name, boo
 		si.RemoveFromStringList(CHEATS_CONFIG_SECTION, CHEAT_FAVORITE_CONFIG_KEY, name.c_str());
 }
 
+void Patch::SetCheatHidden(SettingsInterface& si, const std::string& name, bool hidden)
+{
+	if (hidden)
+		si.AddToStringList(CHEATS_CONFIG_SECTION, CHEAT_HIDDEN_CONFIG_KEY, name.c_str());
+	else
+		si.RemoveFromStringList(CHEATS_CONFIG_SECTION, CHEAT_HIDDEN_CONFIG_KEY, name.c_str());
+}
+
 bool Patch::MoveCheat(SettingsInterface& si, const std::vector<PatchInfo>& sorted_cheats, const std::string& name, s32 offset)
 {
 	const std::vector<std::string> favorites = si.GetStringList(CHEATS_CONFIG_SECTION, CHEAT_FAVORITE_CONFIG_KEY);
@@ -631,7 +640,64 @@ bool Patch::MoveCheat(SettingsInterface& si, const std::vector<PatchInfo>& sorte
 	return true;
 }
 
-bool Patch::ImportCheatFile(const std::string& path, const std::string_view serial, u32 crc, u32* num_cheats, Error* error)
+/// Returns the contents of a pnach file without some of its groups. It's empty when there are no codes left.
+static std::string RemovePatchGroups(const std::string& contents, const std::vector<std::string>& names)
+{
+	std::string ret;
+	bool removing = false;
+	bool has_patch = false;
+	for (size_t start = 0; start < contents.size();)
+	{
+		const size_t newline = contents.find('\n', start);
+		const size_t end = (newline == std::string::npos) ? contents.size() : (newline + 1);
+		const std::string_view full_line = std::string_view(contents).substr(start, end - start);
+		start = end;
+
+		std::string line(full_line);
+		Patch::TrimPatchLine(line);
+		if (line.length() > 2 && line.front() == '[' && line.back() == ']')
+			removing = std::find(names.begin(), names.end(), std::string_view(line).substr(1, line.length() - 2)) != names.end();
+		if (removing)
+			continue;
+
+		std::string_view key, value;
+		has_patch |= StringUtil::ParseAssignmentString(line, &key, &value) && (key == "patch" || key == "dpatch");
+		ret += full_line;
+	}
+
+	return has_patch ? ret : std::string();
+}
+
+bool Patch::RemoveCheat(const std::string& name, const std::string_view serial, u32 crc, bool all_crcs, SettingsInterface& si, Error* error)
+{
+	std::vector<std::string> files(FindPatchFilesOnDisk(serial, crc, true, all_crcs && !serial.empty()));
+	for (const std::string& file : files)
+	{
+		const std::optional<std::string> contents = FileSystem::ReadFileToString(file.c_str());
+		if (!contents.has_value())
+			continue;
+
+		std::vector<PatchInfo> cheats;
+		ExtractPatchInfo(&cheats, *contents, nullptr);
+		if (!ContainsPatchName(cheats, name))
+			continue;
+
+		const std::string new_contents(RemovePatchGroups(*contents, {name}));
+		if (!(new_contents.empty() ? FileSystem::DeleteFilePath(file.c_str()) :
+									 FileSystem::WriteStringToFile(file.c_str(), new_contents)))
+		{
+			Error::SetString(error, fmt::format(TRANSLATE_FS("Patch", "{} can't be changed."), Path::GetFileName(file)));
+			return false;
+		}
+	}
+
+	for (const char* key : {PATCH_ENABLE_CONFIG_KEY, CHEAT_FAVORITE_CONFIG_KEY, CHEAT_ORDER_CONFIG_KEY, CHEAT_HIDDEN_CONFIG_KEY})
+		si.RemoveFromStringList(CHEATS_CONFIG_SECTION, key, name.c_str());
+	return true;
+}
+
+bool Patch::ImportCheatFile(const std::string& path, const std::string_view serial, u32 crc, bool replace, SettingsInterface& si,
+	u32* num_cheats, Error* error)
 {
 	const std::optional<std::string> contents = FileSystem::ReadFileToString(path.c_str());
 	if (!contents.has_value())
@@ -652,28 +718,80 @@ bool Patch::ImportCheatFile(const std::string& path, const std::string_view seri
 		return false;
 	}
 
-	// The name has to start with the serial and CRC. Keep the rest, so that files with other cheats aren't replaced.
-	const std::string base_name(Path::GetFileTitle(GetPnachFilename(serial, crc, true)));
-	const std::string file_title(Path::GetFileTitle(path));
-	const std::string new_title =
-		StringUtil::StartsWithNoCase(file_title, base_name) ? file_title : fmt::format("{}_{}", base_name, file_title);
-	const std::string destination = Path::Combine(EmuFolders::Cheats, Path::SanitizeFileName(new_title) + ".pnach");
-	if (FileSystem::FileExists(destination.c_str()))
-	{
-		// Nothing to do when it's the file which is already used.
-		if (FileSystem::ReadFileToString(destination.c_str()) == contents)
-			return true;
+	std::vector<std::string> existing_files(FindPatchFilesOnDisk(serial, crc, true, false));
+	std::sort(existing_files.begin(), existing_files.end());
+	existing_files.erase(std::unique(existing_files.begin(), existing_files.end()), existing_files.end());
 
-		if (!FileSystem::RenamePath(destination.c_str(), (destination + ".bak").c_str(), error))
+	// Nothing to copy when it's added a second time.
+	const bool already_used = std::any_of(existing_files.begin(), existing_files.end(),
+		[&contents](const std::string& file) { return FileSystem::ReadFileToString(file.c_str()) == contents; });
+	if (replace || !already_used)
+	{
+		std::vector<std::string> names;
+		for (const PatchInfo& pi : cheats)
+			names.push_back(pi.name);
+
+		// Move files out of the way first, they aren't deleted because someone could have written them by hand.
+		std::vector<std::pair<std::string, std::string>> backups;
+		const auto restore_backups = [&backups]() {
+			for (const auto& [file, backup] : backups)
+				FileSystem::RenamePath(backup.c_str(), file.c_str());
+		};
+		for (const std::string& file : existing_files)
+		{
+			// Only the first cheat with a name is loaded, so the ones from the new file have to be the only ones.
+			std::string remaining;
+			if (!replace)
+			{
+				const std::optional<std::string> old_contents = FileSystem::ReadFileToString(file.c_str());
+				std::vector<PatchInfo> old_cheats;
+				if (old_contents.has_value())
+					ExtractPatchInfo(&old_cheats, *old_contents, nullptr);
+				if (std::none_of(names.begin(), names.end(), [&old_cheats](const std::string& name) { return ContainsPatchName(old_cheats, name); }))
+					continue;
+				remaining = RemovePatchGroups(*old_contents, names);
+			}
+
+			std::string backup = file + ".bak";
+			for (u32 i = 2; FileSystem::FileExists(backup.c_str()); i++)
+				backup = fmt::format("{}.bak{}", file, i);
+			if (!FileSystem::RenamePath(file.c_str(), backup.c_str(), error))
+			{
+				restore_backups();
+				return false;
+			}
+			backups.emplace_back(file, std::move(backup));
+
+			if (!remaining.empty() && !FileSystem::WriteStringToFile(file.c_str(), remaining))
+			{
+				FileSystem::DeleteFilePath(file.c_str());
+				restore_backups();
+				Error::SetString(error, fmt::format(TRANSLATE_FS("Patch", "{} can't be changed."), Path::GetFileName(file)));
+				return false;
+			}
+		}
+
+		// The name has to start with the serial and CRC. Keep the rest, so that it can be recognized.
+		const std::string base_name(Path::GetFileTitle(GetPnachFilename(serial, crc, true)));
+		const std::string file_title(Path::GetFileTitle(path));
+		const std::string new_title = Path::SanitizeFileName(
+			StringUtil::StartsWithNoCase(file_title, base_name) ? file_title : fmt::format("{}_{}", base_name, file_title));
+		std::string destination = Path::Combine(EmuFolders::Cheats, new_title + ".pnach");
+		for (u32 i = 2; FileSystem::FileExists(destination.c_str()); i++)
+			destination = Path::Combine(EmuFolders::Cheats, fmt::format("{} ({}).pnach", new_title, i));
+
+		Console.WriteLn(Color_Green, fmt::format("Patch: Importing cheats from {} to {}", path, destination));
+		if (!FileSystem::WriteStringToFile(destination.c_str(), *contents))
+		{
+			FileSystem::DeleteFilePath(destination.c_str());
+			restore_backups();
+			Error::SetString(error, TRANSLATE_STR("Patch", "The file can't be copied to the cheats folder."));
 			return false;
+		}
 	}
 
-	Console.WriteLn(Color_Green, fmt::format("Patch: Importing cheats from {} to {}", path, destination));
-	if (!FileSystem::WriteStringToFile(destination.c_str(), *contents))
-	{
-		Error::SetString(error, TRANSLATE_STR("Patch", "The file can't be copied to the cheats folder."));
-		return false;
-	}
+	for (const PatchInfo& pi : cheats)
+		SetCheatHidden(si, pi.name, false);
 
 	return true;
 }

@@ -132,6 +132,7 @@ namespace Patch
 	extern const char* PATCH_DISABLE_CONFIG_KEY;
 	extern const char* CHEAT_FAVORITE_CONFIG_KEY;
 	extern const char* CHEAT_ORDER_CONFIG_KEY;
+	extern const char* CHEAT_HIDDEN_CONFIG_KEY;
 
 	extern std::vector<PatchInfo> GetPatchInfo(const std::string_view serial, u32 crc, bool cheats, bool showAllCRCS, u32* num_unlabelled_patches);
 
@@ -144,13 +145,22 @@ namespace Patch
 	/// Adds a cheat to the favorites in the game settings, or removes it.
 	extern void SetCheatFavorite(SettingsInterface& si, const std::string& name, bool favorite);
 
+	/// Hides a cheat in the quick menu, or shows it again. This doesn't turn it on or off.
+	extern void SetCheatHidden(SettingsInterface& si, const std::string& name, bool hidden);
+
 	/// Moves a cheat up or down in a sorted list, and stores the new order in the game settings.
 	/// Favorites stay above the other cheats. Returns false if it can't be moved further.
 	extern bool MoveCheat(SettingsInterface& si, const std::vector<PatchInfo>& sorted_cheats, const std::string& name, s32 offset);
 
 	/// Copies a pnach file to the cheats directory with a name that's loaded for the specified game.
-	/// A file which already has this name is kept with ".bak" at the end.
-	extern bool ImportCheatFile(const std::string& path, const std::string_view serial, u32 crc, u32* num_cheats, Error* error);
+	/// Without replace, this only replaces cheats with the same names, and the other ones stay.
+	/// Files which are replaced or changed stay in the directory with ".bak" at the end.
+	/// Cheats in the file which were hidden are shown again in the game settings.
+	extern bool ImportCheatFile(const std::string& path, const std::string_view serial, u32 crc, bool replace, SettingsInterface& si,
+		u32* num_cheats, Error* error);
+
+	/// Deletes a cheat from the files of a game, and everything about it in the game settings. Files without any codes left are deleted.
+	extern bool RemoveCheat(const std::string& name, const std::string_view serial, u32 crc, bool all_crcs, SettingsInterface& si, Error* error);
 
 	/// Reloads cheats/patches. If verbose is set, the number of patches loaded will be shown in the OSD.
 	extern void ReloadPatches(const std::string& serial, u32 crc, bool reload_files, bool reload_enabled_list, bool verbose, bool verbose_if_changed);

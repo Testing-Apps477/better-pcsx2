@@ -39,7 +39,7 @@
 
 namespace ImGuiFullscreen
 {
-	using MessageDialogCallbackVariant = std::variant<InfoMessageDialogCallback, ConfirmMessageDialogCallback>;
+	using MessageDialogCallbackVariant = std::variant<InfoMessageDialogCallback, ConfirmMessageDialogCallback, MessageDialogCallback>;
 
 	static constexpr float MENU_BACKGROUND_ANIMATION_TIME = 0.5f;
 
@@ -3043,7 +3043,7 @@ void ImGuiFullscreen::DrawMessageDialog()
 	ImGui::PushStyleColor(ImGuiCol_TitleBgActive, UIPrimaryColor);
 	ImGui::PushStyleColor(ImGuiCol_PopupBg, UIPopupBackgroundColor);
 
-	bool is_open = true;
+	bool is_open = !WantsToCloseMenu();
 	const u32 flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
 					  (s_message_dialog_title.empty() ? ImGuiWindowFlags_NoTitleBar : 0);
 	std::optional<s32> result;
@@ -3096,6 +3096,13 @@ void ImGuiFullscreen::DrawMessageDialog()
 			const ConfirmMessageDialogCallback& func = std::get<ConfirmMessageDialogCallback>(cb);
 			if (func)
 				func(result.value_or(1) == 0);
+		}
+		else if (std::holds_alternative<MessageDialogCallback>(cb))
+		{
+			// -1 when it was closed without a button.
+			const MessageDialogCallback& func = std::get<MessageDialogCallback>(cb);
+			if (func)
+				func(result.value_or(-1));
 		}
 	}
 	else

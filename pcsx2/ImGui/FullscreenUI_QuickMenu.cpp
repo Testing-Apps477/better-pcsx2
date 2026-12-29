@@ -43,6 +43,7 @@ namespace
 		Speed,
 		Cheats,
 		Achievements,
+		HiddenCheats,
 		Count,
 	};
 
@@ -83,6 +84,7 @@ namespace
 		std::vector<Patch::PatchInfo> cheats;
 		std::vector<std::string> enabled_cheats;
 		std::vector<std::string> favorite_cheats;
+		std::vector<std::string> hidden_cheats;
 		u32 num_unlabelled_cheats = 0;
 
 		// Only while drawing.
@@ -784,6 +786,8 @@ static void DrawSpeedPage()
 // Cheats
 //////////////////////////////////////////////////////////////////////////
 
+static void SwitchPage(QuickMenuPage page);
+
 static void RefreshCheats()
 {
 	const std::string serial = VMManager::GetSerialForGameSettings();
@@ -792,11 +796,58 @@ static void RefreshCheats()
 	s_qm.enabled_cheats = s_qm.settings->GetStringList(Patch::CHEATS_CONFIG_SECTION, Patch::PATCH_ENABLE_CONFIG_KEY);
 	s_qm.favorite_cheats = s_qm.settings->GetStringList(Patch::CHEATS_CONFIG_SECTION, Patch::CHEAT_FAVORITE_CONFIG_KEY);
 	Patch::SortCheats(&s_qm.cheats, *s_qm.settings);
+
+	// Only the ones which still exist.
+	const std::vector<std::string> hidden_names = s_qm.settings->GetStringList(Patch::CHEATS_CONFIG_SECTION, Patch::CHEAT_HIDDEN_CONFIG_KEY);
+	s_qm.hidden_cheats = {};
+	std::erase_if(s_qm.cheats, [&hidden_names](const Patch::PatchInfo& pi) {
+		if (std::find(hidden_names.begin(), hidden_names.end(), pi.name) == hidden_names.end())
+			return false;
+		s_qm.hidden_cheats.push_back(pi.name);
+		return true;
+	});
+}
+
+static void HideCheat(const std::string& name_in_list)
+{
+	// Refreshing the list can free the name.
+	const std::string name = name_in_list;
+	Patch::SetCheatHidden(*s_qm.settings, name, true);
+	SetGameSettingsDirty();
+	RefreshCheats();
 }
 
 static bool IsFavoriteCheat(const std::string& name)
 {
 	return std::find(s_qm.favorite_cheats.begin(), s_qm.favorite_cheats.end(), name) != s_qm.favorite_cheats.end();
+}
+
+static void ReloadCheats()
+{
+	SetGameSettingsDirty();
+	RefreshCheats();
+	Host::RunOnCPUThread([]() {
+		if (VMManager::HasValidVM())
+			VMManager::ReloadPatches(true, false, false, false);
+	});
+}
+
+static void OpenRemoveCheatDialog(const std::string& name)
+{
+	OpenConfirmMessageDialog(FSUI_STR("Remove Cheat"),
+		fmt::format(FSUI_FSTR("Remove \"{}\" for good? It gets deleted from the cheat file, and has to be loaded again if you want it back."), name),
+		[name](bool confirmed) {
+			if (!confirmed || !s_qm.settings)
+				return;
+
+			Error error;
+			const bool removed = Patch::RemoveCheat(name, VMManager::GetSerialForGameSettings(), s_qm.crc,
+				GetBoolSetting("EmuCore", "ShowCheatsForAllCRCs", false), *s_qm.settings, &error);
+			ReloadCheats();
+			if (!removed)
+				OpenInfoMessageDialog(FSUI_STR("Remove Cheat"), error.GetDescription());
+		},
+		false);
 }
 
 static void OpenCheatOptions(size_t index)
@@ -805,8 +856,10 @@ static void OpenCheatOptions(size_t index)
 	ImGuiFullscreen::ChoiceDialogOptions options;
 	options.emplace_back(
 		IsFavoriteCheat(name) ? FSUI_ICONSTR(ICON_FA_STAR, "Remove From Favorites") : FSUI_ICONSTR(ICON_FA_STAR, "Add To Favorites"), false);
+	options.emplace_back(FSUI_ICONSTR(ICON_FA_EYE_SLASH, "Hide"), false);
 	options.emplace_back(FSUI_ICONSTR(ICON_FA_ARROW_UP, "Move Up"), false);
 	options.emplace_back(FSUI_ICONSTR(ICON_FA_ARROW_DOWN, "Move Down"), false);
+	options.emplace_back(FSUI_ICONSTR(ICON_FA_TRASH, "Remove"), false);
 
 	OpenChoiceDialog(name, false, std::move(options), [name](s32 choice, const std::string&, bool) {
 		// Closing the dialog destroys this callback, along with what it captured.
@@ -815,10 +868,21 @@ static void OpenCheatOptions(size_t index)
 		if (choice < 0 || !s_qm.settings)
 			return;
 
+		if (choice == 1)
+		{
+			HideCheat(cheat_name);
+			return;
+		}
+		if (choice == 4)
+		{
+			OpenRemoveCheatDialog(cheat_name);
+			return;
+		}
+
 		if (choice == 0)
 			Patch::SetCheatFavorite(*s_qm.settings, cheat_name, !IsFavoriteCheat(cheat_name));
 		else
-			Patch::MoveCheat(*s_qm.settings, s_qm.cheats, cheat_name, (choice == 1) ? -1 : 1);
+			Patch::MoveCheat(*s_qm.settings, s_qm.cheats, cheat_name, (choice == 2) ? -1 : 1);
 		SetGameSettingsDirty();
 		RefreshCheats();
 
@@ -829,7 +893,24 @@ static void OpenCheatOptions(size_t index)
 	});
 }
 
-static void ImportCheats()
+static void ImportCheatFile(const std::string& path, bool replace)
+{
+	if (!s_qm.settings)
+		return;
+
+	Error error;
+	u32 count = 0;
+	if (!Patch::ImportCheatFile(path, VMManager::GetSerialForGameSettings(), s_qm.crc, replace, *s_qm.settings, &count, &error))
+	{
+		OpenInfoMessageDialog(FSUI_STR("Load Cheat File"), error.GetDescription());
+		return;
+	}
+
+	ReloadCheats();
+	ShowToast(ICON_FA_FOLDER_OPEN, fmt::format(FSUI_FSTR("Loaded {} cheats from {}."), count, Path::GetFileName(path)));
+}
+
+static void OpenCheatFileSelector()
 {
 	const auto callback = [](const std::string& selected_path) {
 		// Closing the selector frees the path it passed in.
@@ -838,20 +919,20 @@ static void ImportCheats()
 		if (path.empty() || !s_qm.settings)
 			return;
 
-		Error error;
-		u32 count = 0;
-		if (!Patch::ImportCheatFile(path, VMManager::GetSerialForGameSettings(), s_qm.crc, &count, &error))
+		if (s_qm.cheats.empty() && s_qm.hidden_cheats.empty() && s_qm.num_unlabelled_cheats == 0)
 		{
-			OpenInfoMessageDialog(FSUI_STR("Load Cheat File"), error.GetDescription());
+			ImportCheatFile(path, false);
 			return;
 		}
 
-		RefreshCheats();
-		ShowToast(ICON_FA_FOLDER_OPEN, fmt::format(FSUI_FSTR("Loaded {} cheats from {}."), count, Path::GetFileName(path)));
-		Host::RunOnCPUThread([]() {
-			if (VMManager::HasValidVM())
-				VMManager::ReloadPatches(true, false, false, false);
-		});
+		ImGuiFullscreen::OpenMessageDialog(FSUI_STR("Load Cheat File"),
+			fmt::format(FSUI_FSTR("Add the cheats from {} to the current ones, or replace all of them?\n\nCheats with the same name are always replaced. The old files stay in the cheats folder as a backup."),
+				Path::GetFileName(path)),
+			[path](s32 choice) {
+				if (choice == 0 || choice == 1)
+					ImportCheatFile(path, choice == 1);
+			},
+			0, FSUI_ICONSTR(ICON_FA_PLUS, "Add"), FSUI_ICONSTR(ICON_FA_ARROWS_ROTATE, "Replace"), FSUI_ICONSTR(ICON_FA_XMARK, "Cancel"));
 	};
 	OpenFileSelector(FSUI_ICONSTR(ICON_FA_FOLDER_OPEN, "Load Cheat File"), false, callback, {"*.pnach"});
 }
@@ -896,17 +977,55 @@ static void DrawCheatsPage()
 			OpenCheatOptions(i);
 			break;
 		}
+
+		if (focused && (ImGui::Shortcut(ImGuiKey_NavGamepadContextMenu) || ImGui::Shortcut(ImGuiKey_Delete)))
+		{
+			HideCheat(name);
+			break;
+		}
+	}
+
+	if (!s_qm.hidden_cheats.empty() && DrawRow(ICON_FA_EYE_SLASH, FSUI_VSTR("Hidden Cheats"), TinyString::from_format("{}", s_qm.hidden_cheats.size())))
+	{
+		SwitchPage(QuickMenuPage::HiddenCheats);
+		return;
 	}
 
 	if (DrawRow(ICON_FA_FOLDER_OPEN, FSUI_VSTR("Load Cheat File..."), {}, !hardcore))
-		ImportCheats();
+		OpenCheatFileSelector();
 
 	if (hardcore)
 		DrawNote(FSUI_CSTR("Cheats can't be used in Hardcore Mode."));
 	else if (s_qm.num_unlabelled_cheats > 0)
 		DrawNote(SmallString::from_format(FSUI_FSTR("{} codes without a name are always on while cheats are on."), s_qm.num_unlabelled_cheats).c_str());
-	else if (s_qm.cheats.empty())
+	else if (s_qm.cheats.empty() && s_qm.hidden_cheats.empty())
 		DrawNote(FSUI_CSTR("There are no cheats for this game yet. Load a .pnach file made for it."));
+}
+
+static void DrawHiddenCheatsPage()
+{
+	std::string shown_name;
+	for (const std::string& name : s_qm.hidden_cheats)
+	{
+		const bool enabled = std::find(s_qm.enabled_cheats.begin(), s_qm.enabled_cheats.end(), name) != s_qm.enabled_cheats.end();
+		if (DrawRow(ICON_FA_EYE_SLASH, name, enabled ? FSUI_VSTR("On") : FSUI_VSTR("Off")))
+			shown_name = name;
+	}
+	const bool show_all = DrawRow(ICON_FA_EYE, FSUI_VSTR("Show All"), {}, !s_qm.hidden_cheats.empty());
+	DrawNote(FSUI_CSTR("Select a cheat to show it in the list again. Hidden cheats stay on or off."));
+
+	if (!show_all && shown_name.empty())
+		return;
+
+	for (const std::string& name : s_qm.hidden_cheats)
+	{
+		if (show_all || name == shown_name)
+			Patch::SetCheatHidden(*s_qm.settings, name, false);
+	}
+	SetGameSettingsDirty();
+	RefreshCheats();
+	if (s_qm.hidden_cheats.empty())
+		SwitchPage(QuickMenuPage::Cheats);
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -951,7 +1070,7 @@ static void SwitchPage(QuickMenuPage page)
 	s_qm.page = page;
 	if (page == QuickMenuPage::SaveStates)
 		RefreshSaveStates();
-	else if (page == QuickMenuPage::Cheats)
+	else if (page == QuickMenuPage::Cheats || page == QuickMenuPage::HiddenCheats)
 		RefreshCheats();
 	QueueResetFocus(FocusResetType::WindowChanged);
 }
@@ -965,6 +1084,7 @@ static constexpr const std::pair<const char*, const char*> s_page_titles[] = {
 	{ICON_FA_FORWARD_FAST, FSUI_NSTR("Speed")},
 	{ICON_FA_WAND_MAGIC_SPARKLES, FSUI_NSTR("Cheats")},
 	{ICON_FA_TROPHY, FSUI_NSTR("Achievements")},
+	{ICON_FA_EYE_SLASH, FSUI_NSTR("Hidden Cheats")},
 };
 static_assert(std::size(s_page_titles) == static_cast<size_t>(QuickMenuPage::Count));
 
@@ -976,7 +1096,7 @@ static void DrawMainPage()
 		return;
 	}
 
-	for (size_t i = 1; i < std::size(s_page_titles); i++)
+	for (size_t i = 1; i <= static_cast<size_t>(QuickMenuPage::Achievements); i++)
 	{
 		if (DrawRow(s_page_titles[i].first, Host::TranslateToStringView(TR_CONTEXT, s_page_titles[i].second), ICON_FA_CHEVRON_RIGHT))
 		{
@@ -1143,6 +1263,9 @@ void FullscreenUI::DrawQuickMenu()
 				case QuickMenuPage::Achievements:
 					DrawAchievementsPage();
 					break;
+				case QuickMenuPage::HiddenCheats:
+					DrawHiddenCheatsPage();
+					break;
 				default:
 					break;
 			}
@@ -1172,23 +1295,25 @@ void FullscreenUI::DrawQuickMenu()
 	if (!AreAnyDialogsOpen() && !ImGuiFullscreen::IsInputDialogOpen() && !ImGuiFullscreen::IsMessageBoxDialogOpen() && WantsToCloseMenu())
 	{
 		if (s_qm.page != QuickMenuPage::Main)
-			SwitchPage(QuickMenuPage::Main);
+			SwitchPage((s_qm.page == QuickMenuPage::HiddenCheats) ? QuickMenuPage::Cheats : QuickMenuPage::Main);
 		else
 			ReturnToMainWindow();
 		return;
 	}
 
 	const std::string_view back_text = (s_qm.page == QuickMenuPage::Main) ? FSUI_VSTR("Return To Game") : FSUI_VSTR("Back");
+	const bool on_cheats = (s_qm.page == QuickMenuPage::Cheats);
 	if (IsGamepadInputSource())
 	{
+		const bool swap_north_west = ImGuiManager::IsGamepadNorthWestSwapped();
 		const bool circle_ok = ImGui::GetIO().ConfigNavSwapGamepadButtons;
 		const auto glyphs = GetGamepadGlyphs();
 		SetFullscreenFooterText(std::array{
 			std::make_pair(glyphs.dpad_ud, FSUI_VSTR("Change Selection")),
-			std::make_pair(glyphs.dpad_lr, FSUI_VSTR("Change Value")),
-			(s_qm.page == QuickMenuPage::Cheats) ?
-				std::make_pair(ImGuiManager::IsGamepadNorthWestSwapped() ? glyphs.north : glyphs.west, FSUI_VSTR("Favorite / Move")) :
-				std::make_pair(glyphs.confirm(circle_ok), FSUI_VSTR("Select")),
+			on_cheats ? std::make_pair(swap_north_west ? glyphs.north : glyphs.west, FSUI_VSTR("Options")) :
+						std::make_pair(glyphs.dpad_lr, FSUI_VSTR("Change Value")),
+			on_cheats ? std::make_pair(swap_north_west ? glyphs.west : glyphs.north, FSUI_VSTR("Hide")) :
+						std::make_pair(glyphs.confirm(circle_ok), FSUI_VSTR("Select")),
 			std::make_pair(glyphs.cancel(circle_ok), back_text),
 		});
 	}
@@ -1196,9 +1321,9 @@ void FullscreenUI::DrawQuickMenu()
 	{
 		SetFullscreenFooterText(std::array{
 			std::make_pair(ICON_PF_ARROW_UP ICON_PF_ARROW_DOWN, FSUI_VSTR("Change Selection")),
-			std::make_pair(ICON_PF_ARROW_LEFT ICON_PF_ARROW_RIGHT, FSUI_VSTR("Change Value")),
-			(s_qm.page == QuickMenuPage::Cheats) ? std::make_pair(ICON_PF_F1, FSUI_VSTR("Favorite / Move")) :
-			                                       std::make_pair(ICON_PF_ENTER, FSUI_VSTR("Select")),
+			on_cheats ? std::make_pair(ICON_PF_F1, FSUI_VSTR("Options")) :
+						std::make_pair(ICON_PF_ARROW_LEFT ICON_PF_ARROW_RIGHT, FSUI_VSTR("Change Value")),
+			on_cheats ? std::make_pair(ICON_PF_DELETE, FSUI_VSTR("Hide")) : std::make_pair(ICON_PF_ENTER, FSUI_VSTR("Select")),
 			std::make_pair(ICON_PF_ESC, back_text),
 		});
 	}
@@ -1216,6 +1341,7 @@ TRANSLATE_NOOP("FullscreenUI", "Delete Save State");
 TRANSLATE_NOOP("FullscreenUI", "Failed to delete save state.");
 TRANSLATE_NOOP("FullscreenUI", "Empty All Slots");
 TRANSLATE_NOOP("FullscreenUI", "Speed");
+TRANSLATE_NOOP("FullscreenUI", "Remove Cheat");
 TRANSLATE_NOOP("FullscreenUI", "Load Cheat File");
 TRANSLATE_NOOP("FullscreenUI", "Slot");
 TRANSLATE_NOOP("FullscreenUI", "Resolution");
@@ -1247,6 +1373,7 @@ TRANSLATE_NOOP("FullscreenUI", "Slow Motion Speed");
 TRANSLATE_NOOP("FullscreenUI", "Cheats");
 TRANSLATE_NOOP("FullscreenUI", "Cheats can't be used in Hardcore Mode.");
 TRANSLATE_NOOP("FullscreenUI", "There are no cheats for this game yet. Load a .pnach file made for it.");
+TRANSLATE_NOOP("FullscreenUI", "Select a cheat to show it in the list again. Hidden cheats stay on or off.");
 TRANSLATE_NOOP("FullscreenUI", "Achievement Notifications");
 TRANSLATE_NOOP("FullscreenUI", "Leaderboard Notifications");
 TRANSLATE_NOOP("FullscreenUI", "Challenges And Progress On Screen");
@@ -1256,7 +1383,9 @@ TRANSLATE_NOOP("FullscreenUI", "An error occurred while saving game settings:\n{
 TRANSLATE_NOOP("FullscreenUI", "Enter a number from {} to {}.");
 TRANSLATE_NOOP("FullscreenUI", "Delete the save state in slot {}? It can't be recovered.");
 TRANSLATE_NOOP("FullscreenUI", "Delete all {} save states of this game, including backups and the resume state? This frees {}, and they can't be recovered.");
+TRANSLATE_NOOP("FullscreenUI", "Remove \"{}\" for good? It gets deleted from the cheat file, and has to be loaded again if you want it back.");
 TRANSLATE_NOOP("FullscreenUI", "Loaded {} cheats from {}.");
+TRANSLATE_NOOP("FullscreenUI", "Add the cheats from {} to the current ones, or replace all of them?\n\nCheats with the same name are always replaced. The old files stay in the cheats folder as a backup.");
 TRANSLATE_NOOP("FullscreenUI", "{} codes without a name are always on while cheats are on.");
 TRANSLATE_NOOP("FullscreenUI", "Native (PS2)");
 TRANSLATE_NOOP("FullscreenUI", "Stretch To Window");
@@ -1291,6 +1420,7 @@ TRANSLATE_NOOP("FullscreenUI", "Graphics");
 TRANSLATE_NOOP("FullscreenUI", "Picture");
 TRANSLATE_NOOP("FullscreenUI", "Sound");
 TRANSLATE_NOOP("FullscreenUI", "Achievements");
+TRANSLATE_NOOP("FullscreenUI", "Hidden Cheats");
 TRANSLATE_NOOP("FullscreenUI", "On");
 TRANSLATE_NOOP("FullscreenUI", "Use General Settings");
 TRANSLATE_NOOP("FullscreenUI", "Load State");
@@ -1300,6 +1430,7 @@ TRANSLATE_NOOP("FullscreenUI", "Save To First Empty Slot");
 TRANSLATE_NOOP("FullscreenUI", "Delete This State");
 TRANSLATE_NOOP("FullscreenUI", "Show All States");
 TRANSLATE_NOOP("FullscreenUI", "Load Cheat File...");
+TRANSLATE_NOOP("FullscreenUI", "Show All");
 TRANSLATE_NOOP("FullscreenUI", "Achievement List");
 TRANSLATE_NOOP("FullscreenUI", "Leaderboards");
 TRANSLATE_NOOP("FullscreenUI", "Resume Game");
@@ -1308,12 +1439,17 @@ TRANSLATE_NOOP("FullscreenUI", "Close Game");
 TRANSLATE_NOOP("FullscreenUI", "Return To Game");
 TRANSLATE_NOOP("FullscreenUI", "Back");
 TRANSLATE_NOOP("FullscreenUI", "Change Selection");
+TRANSLATE_NOOP("FullscreenUI", "Options");
 TRANSLATE_NOOP("FullscreenUI", "Change Value");
-TRANSLATE_NOOP("FullscreenUI", "Favorite / Move");
+TRANSLATE_NOOP("FullscreenUI", "Hide");
 TRANSLATE_NOOP("FullscreenUI", "Select");
 TRANSLATE_NOOP("FullscreenUI", "Remove From Favorites");
 TRANSLATE_NOOP("FullscreenUI", "Add To Favorites");
 TRANSLATE_NOOP("FullscreenUI", "Move Up");
 TRANSLATE_NOOP("FullscreenUI", "Move Down");
+TRANSLATE_NOOP("FullscreenUI", "Remove");
+TRANSLATE_NOOP("FullscreenUI", "Add");
+TRANSLATE_NOOP("FullscreenUI", "Replace");
+TRANSLATE_NOOP("FullscreenUI", "Cancel");
 // TRANSLATION-STRING-AREA-END
 #endif

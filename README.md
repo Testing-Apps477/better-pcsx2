@@ -17,7 +17,7 @@ This is a personal copy of PCSX2 with extra features. It isn't made or supported
 - **Picture effects:** Bloom, Vibrance, Vignette and Tone Mapping, next to PCSX2's own brightness, contrast and saturation.
 - **Hotkeys:** combinations don't reach the game, there is an optional button to hold, and new ones are confirmed with a button. "Use Controller Layout" sets up a whole controller.
 - **Controller profiles:** a profile can be chosen automatically by the controller which is connected.
-- **Cheats:** load a `.pnach` file directly, turn cheats on and off while playing, mark favorites and change their order.
+- **Cheats:** load a `.pnach` file directly, next to the current cheats or instead of them. Turn cheats on and off while playing, mark favorites, change their order, hide or remove them.
 - **Achievements:** any `.wav` or `.mp3` file as a sound, a separate look and sound for completing a set, size and opacity, and previews.
 - **Updates:** Help > Check for Updates installs the newest release of this copy. Help > Check Official PCSX2 only tells what's new in the official one.
 
