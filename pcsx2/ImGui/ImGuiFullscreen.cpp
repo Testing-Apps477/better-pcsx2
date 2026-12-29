@@ -116,6 +116,7 @@ namespace ImGuiFullscreen
 	static bool s_enum_choice_button_set = false;
 
 	static bool s_input_dialog_open = false;
+	static bool s_input_dialog_needs_focus = false;
 	static std::string s_input_dialog_title;
 	static std::string s_input_dialog_message;
 	static std::string s_input_dialog_caption;
@@ -2796,6 +2797,7 @@ void ImGuiFullscreen::OpenInputStringDialog(
 	std::string default_value, InputFilterType filter_type)
 {
 	s_input_dialog_open = true;
+	s_input_dialog_needs_focus = true;
 	s_input_dialog_title = std::move(title);
 	s_input_dialog_message = std::move(message);
 	s_input_dialog_caption = std::move(caption);
@@ -2873,12 +2875,17 @@ void ImGuiFullscreen::DrawInputDialog()
 			return 0;
 		};
 
-		ImGuiInputTextFlags flags = ImGuiInputTextFlags_None;
+		ImGuiInputTextFlags flags = ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll;
 		if (s_input_dialog_filter_type != InputFilterType::None)
 			flags |= ImGuiInputTextFlags_CallbackCharFilter;
 
-		if (s_focus_reset_queued != FocusResetType::None)
-			ImGui::SetKeyboardFocusHere();
+		// Lets you type right away. Controllers can still move to the buttons first.
+		if (s_input_dialog_needs_focus && !ImGui::IsWindowAppearing())
+		{
+			if (!IsGamepadInputSource())
+				ImGui::SetKeyboardFocusHere();
+			s_input_dialog_needs_focus = false;
+		}
 
 		ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, LayoutScale(LAYOUT_FRAME_ROUNDING));
 		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, LayoutScale(12.0f, 10.0f));
@@ -2889,9 +2896,11 @@ void ImGuiFullscreen::DrawInputDialog()
 		ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.4f, 0.4f, 0.4f, 1.0f));
 		ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
 
-		ImGui::InputText("##input", &s_input_dialog_text, flags,
+		const bool enter_pressed = ImGui::InputText("##input", &s_input_dialog_text, flags,
 			(s_input_dialog_filter_type != InputFilterType::None) ? input_callback : nullptr,
 			(s_input_dialog_filter_type != InputFilterType::None) ? static_cast<void*>(&s_input_dialog_filter_type) : nullptr);
+		if (ImGui::IsItemDeactivated() && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+			is_open = false;
 
 		ImGui::PopStyleColor(5);
 		ImGui::PopStyleVar(3);
@@ -2900,7 +2909,7 @@ void ImGuiFullscreen::DrawInputDialog()
 
 		const bool ok_enabled = !s_input_dialog_text.empty();
 
-		if (ActiveButton(s_input_dialog_ok_text.c_str(), false, ok_enabled) && ok_enabled)
+		if ((ActiveButton(s_input_dialog_ok_text.c_str(), false, ok_enabled) || enter_pressed) && ok_enabled)
 		{
 			// have to move out in case they open another dialog in the callback
 			InputStringDialogCallback cb(std::move(s_input_dialog_callback));

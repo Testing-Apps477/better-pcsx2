@@ -127,8 +127,8 @@ bool HotkeyCaptureDialog::eventFilter(QObject* watched, QEvent* event)
 		case QEvent::KeyRelease:
 		{
 			const QKeyEvent* key_event = static_cast<const QKeyEvent*>(event);
-			// The same event is passed on to the parents of the widget, so this only looks at the window.
-			if (watched->isWidgetType() && !key_event->isAutoRepeat())
+			// This sees them at the window, before they are passed on to a widget.
+			if (!key_event->isAutoRepeat())
 			{
 				setKeyState(InputManager::MakeHostKeyboardKey(QtUtils::KeyEventToCode(key_event)),
 					event->type() == QEvent::KeyPress);

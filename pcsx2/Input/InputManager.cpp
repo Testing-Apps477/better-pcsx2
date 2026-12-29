@@ -64,6 +64,8 @@ struct InputBinding
 	InputBindingKey keys[MAX_KEYS_PER_BINDING] = {};
 	InputEventHandler handler;
 	bool is_hotkey = false;
+	/// Also gets events which the UI uses.
+	bool works_in_menus = false;
 	u8 num_keys = 0;
 	u8 full_mask = 0;
 	u8 current_mask = 0;
@@ -126,6 +128,7 @@ namespace InputManager
 	static double GetHotkeyFilterTime();
 	static void SetupHotkeyFilter(SettingsInterface& si);
 	static void UpdateHotkeyFilter();
+	static bool CompletesMenuHotkey(InputBindingKey key, float value);
 
 	static float s_pad_requested_large_intensity[Pad::NUM_CONTROLLER_PORTS + USB::NUM_PORTS] = {};
 	static float s_pad_requested_small_intensity[Pad::NUM_CONTROLLER_PORTS + USB::NUM_PORTS] = {};
@@ -628,6 +631,7 @@ void InputManager::AddBindings(const std::vector<std::string>& bindings, const I
 		ibindings.push_back(ibinding);
 		if (ibinding)
 			ibinding->is_hotkey = is_hotkey;
+			ibinding->works_in_menus = is_hotkey && std::strcmp(key, "OpenQuickMenu") == 0;
 
 		if (ibinding)
 		{
@@ -1127,7 +1131,8 @@ bool InputManager::InvokeEvents(InputBindingKey key, float value, GenericInputBi
 		return true;
 
 	// If imgui ate the event, don't fire our handlers.
-	const bool skip_button_handlers = PreprocessEvent(key, value, generic_key, axis_neg_key, axis_pos_key);
+	// Closing the quick menu with its hotkey shouldn't select or change anything in it with the last button.
+	const bool skip_button_handlers = !CompletesMenuHotkey(key, value) && PreprocessEvent(key, value, generic_key, axis_neg_key, axis_pos_key);
 	return ProcessEvent(key, value, skip_button_handlers);
 }
 
@@ -1179,6 +1184,34 @@ void InputManager::InvokeAxisHandlers(InputBindingKey key, float value, bool ski
 			break;
 		}
 	}
+}
+
+bool InputManager::CompletesMenuHotkey(InputBindingKey key, float value)
+{
+	// Keys are still needed for typing.
+	if (value == 0.0f || key.source_type == InputSourceType::Keyboard || key.source_type == InputSourceType::Pointer)
+		return false;
+
+	const InputBindingKey masked_key = key.MaskDirection();
+	const auto range = s_binding_map.equal_range(masked_key);
+	for (auto it = range.first; it != range.second; ++it)
+	{
+		const InputBinding* binding = it->second.get();
+		if (!binding->works_in_menus || !s_hotkey_filter.CanActivate(binding->keys, binding->num_keys))
+			continue;
+
+		for (u32 i = 0; i < binding->num_keys; i++)
+		{
+			const bool negative = binding->keys[i].modifier == InputModifier::Negate;
+			if (binding->keys[i].MaskDirection() == masked_key && (negative ? (value < 0.0f) : (value > 0.0f)) &&
+				(binding->current_mask | (1u << i)) == binding->full_mask)
+			{
+				return true;
+			}
+		}
+	}
+
+	return false;
 }
 
 double InputManager::GetHotkeyFilterTime()
@@ -1306,7 +1339,7 @@ bool InputManager::ProcessEvent(InputBindingKey key, float value, bool skip_butt
 
 				if (prev_full_state != new_full_state && binding->num_keys >= min_num_keys)
 				{
-					const s32 pressed = skip_button_handlers ? -1 : static_cast<s32>(value_to_pass > 0.0f);
+					const s32 pressed = (skip_button_handlers && !binding->works_in_menus) ? -1 : static_cast<s32>(value_to_pass > 0.0f);
 					std::get<InputButtonEventHandler>(binding->handler)(pressed);
 				}
 			}

@@ -583,6 +583,8 @@ void FullscreenUI::Shutdown(bool clear_state)
 
 	if (clear_state)
 	{
+		// The window can be gone before OnVMDestroyed() gets here.
+		ResetQuickMenu();
 		CancelAllHddOperations();
 		CloseSaveStateSelector();
 		CloseCoverDownloaderWindow();

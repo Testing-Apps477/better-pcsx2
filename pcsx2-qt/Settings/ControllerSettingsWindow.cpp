@@ -45,7 +45,7 @@ ControllerSettingsWindow::ControllerSettingsWindow()
 	m_automatic->setToolTip(tr("Uses this profile whenever one of the selected controllers is connected, also during a game.\n"
 							   "A profile which is set for a game in its properties is used instead."));
 	m_automatic->setMenu(new QMenu(m_automatic));
-	m_ui.horizontalLayout->insertWidget(m_ui.horizontalLayout->indexOf(m_ui.mappingSettings), m_automatic);
+	m_ui.horizontalLayout->insertWidget(m_ui.horizontalLayout->indexOf(m_ui.deleteProfile) + 1, m_automatic);
 	connect(m_automatic->menu(), &QMenu::aboutToShow, this, &ControllerSettingsWindow::onAutomaticMenuAboutToShow);
 
 	refreshProfileList();

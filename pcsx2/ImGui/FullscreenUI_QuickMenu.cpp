@@ -220,6 +220,8 @@ static bool DrawRow(const char* icon, std::string_view title, std::string_view v
 	if (s_qm.reset_focus && enabled && index == current_row)
 	{
 		ImGui::SetFocusID(id, ImGui::GetCurrentWindow());
+		ImGui::SetNavCursorVisible(true);
+		GImGui->NavHighlightItemUnderNav = true;
 		ImGui::SetScrollHereY(0.5f);
 		s_qm.focused_row = true;
 	}
@@ -249,8 +251,10 @@ static bool DrawRow(const char* icon, std::string_view title, std::string_view v
 
 	const std::pair<ImFont*, float> font(g_large_font.first, LayoutScale(ROW_FONT_SIZE));
 	const float arrow_width = adjust ? LayoutScale(ARROW_WIDTH) : 0.0f;
-	const ImVec2 value_size(font.first->CalcTextSizeA(
-		font.second, std::numeric_limits<float>::max(), 0.0f, value.data(), value.data() + value.length()));
+	// ImGui can't take an empty text without a pointer.
+	const ImVec2 value_size = value.empty() ? ImVec2() :
+											  font.first->CalcTextSizeA(font.second, std::numeric_limits<float>::max(), 0.0f,
+												  value.data(), value.data() + value.length());
 	const float value_width = std::min(value_size.x, (max.x - min.x) * 0.6f);
 	const float value_end = max.x - arrow_width;
 	const float value_start = value_end - value_width;
@@ -805,19 +809,21 @@ static void OpenCheatOptions(size_t index)
 	options.emplace_back(FSUI_ICONSTR(ICON_FA_ARROW_DOWN, "Move Down"), false);
 
 	OpenChoiceDialog(name, false, std::move(options), [name](s32 choice, const std::string&, bool) {
+		// Closing the dialog destroys this callback, along with what it captured.
+		const std::string cheat_name = name;
 		CloseChoiceDialog();
 		if (choice < 0 || !s_qm.settings)
 			return;
 
 		if (choice == 0)
-			Patch::SetCheatFavorite(*s_qm.settings, name, !IsFavoriteCheat(name));
+			Patch::SetCheatFavorite(*s_qm.settings, cheat_name, !IsFavoriteCheat(cheat_name));
 		else
-			Patch::MoveCheat(*s_qm.settings, s_qm.cheats, name, (choice == 1) ? -1 : 1);
+			Patch::MoveCheat(*s_qm.settings, s_qm.cheats, cheat_name, (choice == 1) ? -1 : 1);
 		SetGameSettingsDirty();
 		RefreshCheats();
 
 		// Stay on the same cheat, the first row is the switch for all of them.
-		const auto it = std::find_if(s_qm.cheats.begin(), s_qm.cheats.end(), [&name](const Patch::PatchInfo& pi) { return pi.name == name; });
+		const auto it = std::find_if(s_qm.cheats.begin(), s_qm.cheats.end(), [&cheat_name](const Patch::PatchInfo& pi) { return pi.name == cheat_name; });
 		if (it != s_qm.cheats.end())
 			s_qm.rows[static_cast<size_t>(QuickMenuPage::Cheats)] = static_cast<s32>(std::distance(s_qm.cheats.begin(), it)) + 1;
 	});
@@ -825,7 +831,9 @@ static void OpenCheatOptions(size_t index)
 
 static void ImportCheats()
 {
-	const auto callback = [](const std::string& path) {
+	const auto callback = [](const std::string& selected_path) {
+		// Closing the selector frees the path it passed in.
+		const std::string path = selected_path;
 		CloseFileSelector();
 		if (path.empty() || !s_qm.settings)
 			return;
@@ -1075,7 +1083,7 @@ void FullscreenUI::DrawQuickMenu()
 
 	const QuickMenuPage page = s_qm.page;
 	float& content_height = s_qm.heights[static_cast<size_t>(page)];
-	const float header_height = LayoutScale(52.0f);
+	const float header_height = LayoutScale(58.0f);
 	const float padding = LayoutScale(8.0f);
 	const float list_height = std::min(
 		(content_height > 0.0f) ? content_height : LayoutScale(400.0f), LayoutScale(QUICK_MENU_MAX_HEIGHT) - header_height - padding);

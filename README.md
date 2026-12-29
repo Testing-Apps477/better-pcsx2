@@ -8,6 +8,19 @@
 
 PCSX2 is a free and open-source PlayStation 2 (PS2) emulator. Its purpose is to emulate the PS2's hardware, using a combination of MIPS CPU [Interpreters](<https://en.wikipedia.org/wiki/Interpreter_(computing)>), [Recompilers](https://en.wikipedia.org/wiki/Dynamic_recompilation) and a [Virtual Machine](https://en.wikipedia.org/wiki/Virtual_machine) which manages hardware states and PS2 system memory. This allows you to play PS2 games on your PC, with many additional features and benefits.
 
+## About This Copy
+
+This is a personal copy of PCSX2 with extra features. It isn't made or supported by the PCSX2 team, so please don't report its problems to them. The code of these features was written with the help of an LLM, and is not meant to be sent to the official project.
+
+- **Quick menu:** a small menu with save states, graphics, picture, sound, speed, cheats and achievements. Set "Open Quick Menu" under Settings > Hotkeys. It reopens where it was left until the game is closed or changed. Its graphics and picture settings are saved for each game.
+- **Save states:** 999 slots with screenshots. A game starts on its latest one, and all of its slots can be emptied at once.
+- **Picture effects:** Bloom, Vibrance, Vignette and Tone Mapping, next to PCSX2's own brightness, contrast and saturation.
+- **Hotkeys:** combinations don't reach the game, there is an optional button to hold, and new ones are confirmed with a button. "Use Controller Layout" sets up a whole controller.
+- **Controller profiles:** a profile can be chosen automatically by the controller which is connected.
+- **Cheats:** load a `.pnach` file directly, turn cheats on and off while playing, mark favorites and change their order.
+- **Achievements:** any `.wav` or `.mp3` file as a sound, a separate look and sound for completing a set, size and opacity, and previews.
+- **Updates:** Help > Check for Updates installs the newest release of this copy. Help > Check Official PCSX2 only tells what's new in the official one.
+
 ## Project Details
 
 PCSX2 has been in development for more than 20 years. Past versions could only run a few public domain game demos, but newer versions can run most games at full speed, including popular titles such as Final Fantasy X and Devil May Cry 3. Visit the [PCSX2 compatibility list](https://pcsx2.net/compat/) to check the latest compatibility status of games (with more than 2500 titles tested).
