@@ -7,6 +7,8 @@
 
 #include "SettingsWidget.h"
 
+#include "pcsx2/Achievements.h"
+
 class AchievementSettingsWidget : public SettingsWidget
 {
 	Q_OBJECT
@@ -22,6 +24,7 @@ private Q_SLOTS:
 	void onLeaderboardsNotificationDurationSliderChanged();
 	void onLoginLogoutPressed();
 	void onViewProfilePressed();
+	void showPreview(Achievements::PreviewType type);
 	void onAchievementsRefreshed(quint32 id, const QString& game_info_string);
 
 private:

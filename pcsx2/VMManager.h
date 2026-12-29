@@ -3,12 +3,14 @@
 
 #pragma once
 
+#include <ctime>
 #include <functional>
 #include <mutex>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "common/Pcsx2Defs.h"
@@ -72,7 +74,7 @@ using VMBootDoneCallback = std::function<void(VMBootResult result, const Error& 
 namespace VMManager
 {
 	/// The number of usable save state slots.
-	static constexpr s32 NUM_SAVE_STATE_SLOTS = 10;
+	static constexpr s32 NUM_SAVE_STATE_SLOTS = 999;
 
 	/// The stack size to use for threads running recompilers
 	static constexpr std::size_t EMU_THREAD_STACK_SIZE = 2 * 1024 * 1024; // µVU likes recursion
@@ -164,6 +166,30 @@ namespace VMManager
 	/// Returns the path to save state for the specified disc/elf.
 	std::string GetSaveStateFileName(const char* filename, s32 slot, bool backup = false);
 
+	/// Describes a save state on disk. The slot is -1 for the resume state.
+	struct SaveStateInfo
+	{
+		std::string path;
+		s64 size;
+		std::time_t modification_time;
+		s32 slot;
+		bool backup;
+	};
+
+	/// Finds all save states for the given game, sorted by slot, with backups after the state they belong to.
+	/// This only lists the directory once, so it is much cheaper than checking every slot.
+	std::vector<SaveStateInfo> GetSaveStates(const std::string& game_serial, u32 game_crc);
+
+	/// Returns the slot of the state in the list which was saved last, ignoring backups and the resume state.
+	std::optional<s32> GetLatestSaveStateSlot(const std::vector<SaveStateInfo>& states);
+
+	/// Returns the first slot in the list without a state, if there is any.
+	std::optional<s32> GetFirstEmptySaveStateSlot(const std::vector<SaveStateInfo>& states);
+
+	/// Splits a save state file name of the given game into slot and backup flag. Returns nullopt for other files.
+	std::optional<std::pair<s32, bool>> ParseSaveStateFileName(
+		std::string_view file_name, std::string_view game_serial, u32 game_crc);
+
 	/// Returns true if there is a save state in the specified slot.
 	bool HasSaveStateInSlot(const char* game_serial, u32 game_crc, s32 slot);
 
@@ -253,6 +279,15 @@ namespace VMManager
 
 	/// Returns the ISO override for an ELF via gamesettings.
 	std::string GetDiscOverrideFromGameSettings(const std::string& elf_path);
+
+	/// Section of the base settings with the input profile for each controller name.
+	static constexpr const char* CONTROLLER_PROFILES_SECTION = "ControllerProfiles";
+
+	/// Returns the setting which holds the input profile for this controller.
+	std::string GetControllerProfileKey(const std::string_view device_name);
+
+	/// Switches to the input profile of the connected controller, if there is one and the game doesn't have its own.
+	void UpdateControllerInputProfile();
 
 	/// Returns the path for the input profile ini file with the specified name (may not exist).
 	std::string GetInputProfilePath(const std::string_view name);

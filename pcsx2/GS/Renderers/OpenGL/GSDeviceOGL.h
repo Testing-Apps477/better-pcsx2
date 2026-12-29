@@ -296,7 +296,7 @@ private:
 	void DoFXAA(GSTexture* sTex, GSTexture* dTex) override;
 
 	bool CompileShadeBoostProgram();
-	void DoShadeBoost(GSTexture* sTex, GSTexture* dTex, const float params[4]) override;
+	void DoShadeBoost(GSTexture* sTex, GSTexture* dTex, const float params[NUM_SHADEBOOST_CONSTANTS]) override;
 
 	bool CreateCASPrograms();
 	bool DoCAS(GSTexture* sTex, GSTexture* dTex, bool sharpen_only, const std::array<u32, NUM_CAS_CONSTANTS>& constants) override;

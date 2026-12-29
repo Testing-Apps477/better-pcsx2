@@ -906,6 +906,10 @@ struct Pcsx2Config
 		u8 ShadeBoost_Contrast = DEFAULT_SHADEBOOST_CONTRAST;
 		u8 ShadeBoost_Saturation = DEFAULT_SHADEBOOST_SATURATION;
 		u8 ShadeBoost_Gamma = DEFAULT_SHADEBOOST_GAMMA;
+		u8 ShadeBoost_Vibrance = 0;
+		u8 ShadeBoost_Vignette = 0;
+		u8 ShadeBoost_Bloom = 0;
+		u8 ShadeBoost_ToneMapping = 0;
 		u8 PNGCompressionLevel = 1;
 
 		u16 SWExtraThreads = 2;
@@ -1301,6 +1305,12 @@ struct Pcsx2Config
 		static constexpr u32 MAXIMUM_NOTIFICATION_DURATION = 30;
 		static constexpr u32 DEFAULT_NOTIFICATION_DURATION = 5;
 		static constexpr u32 DEFAULT_LEADERBOARD_DURATION = 10;
+		static constexpr u32 MINIMUM_NOTIFICATION_SCALE = 50;
+		static constexpr u32 MAXIMUM_NOTIFICATION_SCALE = 200;
+		static constexpr u32 DEFAULT_NOTIFICATION_SCALE = 100;
+		static constexpr u32 MINIMUM_NOTIFICATION_OPACITY = 20;
+		static constexpr u32 MAXIMUM_NOTIFICATION_OPACITY = 100;
+		static constexpr u32 DEFAULT_NOTIFICATION_OPACITY = 100;
 
 		static const char* OverlayPositionNames[(size_t)AchievementOverlayPosition::MaxCount + 1];
 
@@ -1317,6 +1327,7 @@ struct Pcsx2Config
 			InfoSound : 1,
 			UnlockSound : 1,
 			LBSubmitSound : 1,
+			CompleteSound : 1,
 			Overlays : 1,
 			LBOverlays : 1;
 		BITFIELD_END
@@ -1325,10 +1336,13 @@ struct Pcsx2Config
 		u32 LeaderboardsDuration = DEFAULT_LEADERBOARD_DURATION;
 		AchievementOverlayPosition OverlayPosition = AchievementOverlayPosition::BottomRight;
 		OsdOverlayPos NotificationPosition = OsdOverlayPos::TopLeft;
+		u32 NotificationScale = DEFAULT_NOTIFICATION_SCALE; // Percent
+		u32 NotificationOpacity = DEFAULT_NOTIFICATION_OPACITY; // Percent
 
 		std::string InfoSoundName;
 		std::string UnlockSoundName;
 		std::string LBSubmitSoundName;
+		std::string CompleteSoundName;
 
 		AchievementsOptions();
 		void LoadSave(SettingsWrapper& wrap);

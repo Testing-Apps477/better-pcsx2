@@ -163,15 +163,12 @@ InterfaceSettingsWidget::InterfaceSettingsWidget(SettingsWindow* settings_dialog
 			tr("Automatically checks for updates to the program on startup. Updates can be deferred "
 			   "until later or skipped entirely."));
 
-		m_ui.autoUpdateTag->addItems(AutoUpdaterDialog::getTagList());
-		SettingWidgetBinder::BindWidgetToStringSetting(sif, m_ui.autoUpdateTag, "AutoUpdater", "UpdateTag",
-			AutoUpdaterDialog::getDefaultTag());
-		dialog()->registerWidgetHelp(m_ui.autoUpdateTag, tr("Update Channel"), tr("stable"),
-			tr("Selects whether the automatic updater checks for stable or nightly builds."));
-
 		//: Variable %1 shows the version number and variable %2 shows a timestamp.
 		m_ui.autoUpdateCurrentVersion->setText(tr("%1 (%2)").arg(AutoUpdaterDialog::getCurrentVersion()).arg(AutoUpdaterDialog::getCurrentVersionLocalDate()));
 		connect(m_ui.checkForUpdates, &QPushButton::clicked, this, []() { g_main_window->checkForUpdates(true, true); });
+		connect(m_ui.checkOfficialRelease, &QPushButton::clicked, this, []() { g_main_window->checkOfficialRelease(); });
+		dialog()->registerWidgetHelp(m_ui.checkOfficialRelease, tr("Check Official PCSX2"), tr("None"),
+			tr("Shows whether the official PCSX2 has something newer than this copy. It only tells you, and never installs anything."));
 	}
 	else
 	{

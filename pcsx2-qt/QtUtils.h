@@ -116,6 +116,9 @@ namespace QtUtils
 	void SetWindowResizeable(QWidget* widget, bool resizeable);
 	void SetWindowResizeable(QWindow* window, bool resizeable);
 
+	/// Shrinks a new window when it is larger than the screen it will be opened on.
+	void FitWindowToScreen(QWidget* window, const QWidget* reference);
+
 	/// Adjusts the fixed size for a window if it's not resizeable.
 	void ResizePotentiallyFixedSizeWindow(QWidget* widget, int width, int height);
 	void ResizePotentiallyFixedSizeWindow(QWindow* window, int width, int height);

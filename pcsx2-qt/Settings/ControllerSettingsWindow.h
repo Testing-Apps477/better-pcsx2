@@ -15,6 +15,7 @@
 #include <array>
 #include <string>
 
+class QToolButton;
 class ControllerGlobalSettingsWidget;
 class ControllerBindingWidget;
 class HotkeySettingsWidget;
@@ -79,6 +80,7 @@ private Q_SLOTS:
 	void onRenameProfileClicked();
 	void onDeleteProfileClicked();
 	void onMappingSettingsClicked();
+	void onAutomaticMenuAboutToShow();
 	void onRestoreDefaultsClicked();
 
 	void onInputDevicesEnumerated(const QList<QPair<QString, QString>>& devices);
@@ -92,7 +94,10 @@ private:
 	void refreshProfileList();
 	void switchProfile(const QString& name);
 
+	void updateAutomaticProfiles(const QString& old_name, const QString& new_name);
+
 	Ui::ControllerSettingsWindow m_ui;
+	QToolButton* m_automatic = nullptr;
 
 	ControllerGlobalSettingsWidget* m_global_settings = nullptr;
 	std::array<ControllerBindingWidget*, MAX_PORTS> m_port_bindings{};

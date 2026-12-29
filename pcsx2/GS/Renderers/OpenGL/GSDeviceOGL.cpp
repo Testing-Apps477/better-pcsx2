@@ -2434,16 +2434,18 @@ bool GSDeviceOGL::CompileShadeBoostProgram()
 	if (!m_shader_cache.GetProgram(&m_shadeboost.ps, m_convert.vs, ps))
 		return false;
 	m_shadeboost.ps.RegisterUniform("params");
+	m_shadeboost.ps.RegisterUniform("effects");
 	m_shadeboost.ps.SetName("Shadeboost pipe");
 	return true;
 }
 
-void GSDeviceOGL::DoShadeBoost(GSTexture* sTex, GSTexture* dTex, const float params[4])
+void GSDeviceOGL::DoShadeBoost(GSTexture* sTex, GSTexture* dTex, const float params[NUM_SHADEBOOST_CONSTANTS])
 {
 	GL_PUSH("DoShadeBoost");
 
 	m_shadeboost.ps.Bind();
 	m_shadeboost.ps.Uniform4fv(0, params);
+	m_shadeboost.ps.Uniform4fv(1, params + 4);
 
 	OMSetColorMaskState();
 
@@ -2452,7 +2454,7 @@ void GSDeviceOGL::DoShadeBoost(GSTexture* sTex, GSTexture* dTex, const float par
 	const GSVector4 sRect(0, 0, 1, 1);
 	const GSVector4 dRect(0, 0, s.x, s.y);
 
-	DoStretchRect(sTex, sRect, dTex, dRect, m_shadeboost.ps, Nearest);
+	DoStretchRect(sTex, sRect, dTex, dRect, m_shadeboost.ps, Biln);
 }
 
 void GSDeviceOGL::SetupDATE(GSTexture* rt, GSTexture* ds, SetDATM datm, const GSVector4i& bbox)

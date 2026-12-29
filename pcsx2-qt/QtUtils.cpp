@@ -16,6 +16,7 @@
 #include <QtGui/QIcon>
 #include <QtGui/QKeyEvent>
 #include <QtGui/QPainter>
+#include <QtGui/QScreen>
 #include <QtGui/QWheelEvent>
 #include <QtWidgets/QAbstractSpinBox>
 #include <QtWidgets/QComboBox>
@@ -402,6 +403,17 @@ namespace QtUtils
 
 			child->installEventFilter(filter);
 		}
+	}
+
+	void FitWindowToScreen(QWidget* window, const QWidget* reference)
+	{
+		const QScreen* screen = reference ? reference->screen() : window->screen();
+		if (!screen)
+			return;
+
+		// The title bar and borders aren't part of the size.
+		const QSize available = screen->availableGeometry().size() - QSize(16, 48);
+		window->resize(window->size().boundedTo(available));
 	}
 
 	void SetWindowResizeable(QWidget* widget, bool resizeable)

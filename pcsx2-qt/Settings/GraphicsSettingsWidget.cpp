@@ -216,6 +216,10 @@ GraphicsSettingsWidget::GraphicsSettingsWidget(SettingsWindow* settings_dialog, 
 	SettingWidgetBinder::BindWidgetToIntSetting(sif, m_post.shadeBoostContrast, m_post.resetShadeBoostContrast, "EmuCore/GS", "ShadeBoost_Contrast", Pcsx2Config::GSOptions::DEFAULT_SHADEBOOST_CONTRAST);
 	SettingWidgetBinder::BindWidgetToIntSetting(sif, m_post.shadeBoostGamma, m_post.resetShadeBoostGamma, "EmuCore/GS", "ShadeBoost_Gamma", Pcsx2Config::GSOptions::DEFAULT_SHADEBOOST_GAMMA);
 	SettingWidgetBinder::BindWidgetToIntSetting(sif, m_post.shadeBoostSaturation, m_post.resetShadeBoostSaturation, "EmuCore/GS", "ShadeBoost_Saturation", Pcsx2Config::GSOptions::DEFAULT_SHADEBOOST_SATURATION);
+	SettingWidgetBinder::BindWidgetToIntSetting(sif, m_post.shadeBoostVibrance, m_post.resetShadeBoostVibrance, "EmuCore/GS", "ShadeBoost_Vibrance", 0);
+	SettingWidgetBinder::BindWidgetToIntSetting(sif, m_post.shadeBoostBloom, m_post.resetShadeBoostBloom, "EmuCore/GS", "ShadeBoost_Bloom", 0);
+	SettingWidgetBinder::BindWidgetToIntSetting(sif, m_post.shadeBoostToneMapping, m_post.resetShadeBoostToneMapping, "EmuCore/GS", "ShadeBoost_ToneMapping", 0);
+	SettingWidgetBinder::BindWidgetToIntSetting(sif, m_post.shadeBoostVignette, m_post.resetShadeBoostVignette, "EmuCore/GS", "ShadeBoost_Vignette", 0);
 	SettingWidgetBinder::BindWidgetToIntSetting(sif, m_post.tvShader, "EmuCore/GS", "TVShader", DEFAULT_TV_SHADER_MODE);
 	SettingWidgetBinder::BindWidgetToIntSetting(sif, m_post.casMode, "EmuCore/GS", "CASMode", static_cast<int>(Pcsx2Config::GSOptions::DEFAULT_CAS_MODE));
 	SettingWidgetBinder::BindWidgetToIntSetting(sif, m_post.casSharpness, m_post.resetCasSharpness, "EmuCore/GS", "CASSharpness", DEFAULT_CAS_SHARPNESS);
@@ -735,6 +739,14 @@ GraphicsSettingsWidget::GraphicsSettingsWidget(SettingsWindow* settings_dialog, 
 
 		dialog()->registerWidgetHelp(m_post.shadeBoostSaturation, tr("Saturation"), tr("50"), tr("Adjusts saturation. 50 is normal."));
 
+		dialog()->registerWidgetHelp(m_post.shadeBoostVibrance, tr("Vibrance"), tr("0"), tr("Makes dull colors stronger, and leaves strong colors mostly as they are. 0 is off."));
+
+		dialog()->registerWidgetHelp(m_post.shadeBoostBloom, tr("Bloom"), tr("0"), tr("Adds a glow around bright parts of the picture. 0 is off."));
+
+		dialog()->registerWidgetHelp(m_post.shadeBoostToneMapping, tr("Tone Mapping"), tr("0"), tr("Changes light and dark like film does, for softer highlights and deeper shadows. 0 is off."));
+
+		dialog()->registerWidgetHelp(m_post.shadeBoostVignette, tr("Vignette"), tr("0"), tr("Darkens the edges of the picture. 0 is off."));
+
 		dialog()->registerWidgetHelp(m_post.tvShader, tr("TV Shader"), tr("None (Default)"),
 			tr("Applies a shader which replicates the visual effects of different styles of television sets."));
 	}
@@ -931,6 +943,14 @@ void GraphicsSettingsWidget::onShadeBoostChanged()
 	m_post.resetShadeBoostGamma->setEnabled(enabled);
 	m_post.shadeBoostSaturation->setEnabled(enabled);
 	m_post.resetShadeBoostSaturation->setEnabled(enabled);
+	m_post.shadeBoostVibrance->setEnabled(enabled);
+	m_post.resetShadeBoostVibrance->setEnabled(enabled);
+	m_post.shadeBoostBloom->setEnabled(enabled);
+	m_post.resetShadeBoostBloom->setEnabled(enabled);
+	m_post.shadeBoostToneMapping->setEnabled(enabled);
+	m_post.resetShadeBoostToneMapping->setEnabled(enabled);
+	m_post.shadeBoostVignette->setEnabled(enabled);
+	m_post.resetShadeBoostVignette->setEnabled(enabled);
 }
 
 void GraphicsSettingsWidget::onTextureDumpChanged()

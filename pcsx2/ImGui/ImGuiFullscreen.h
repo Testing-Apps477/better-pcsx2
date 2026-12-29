@@ -328,12 +328,15 @@ namespace ImGuiFullscreen
 	float GetNotificationVerticalDirection();
 	void SetNotificationVerticalPosition(float position, float direction);
 	void SetNotificationPosition(float horizontal_position, float vertical_position, float direction);
+	void SetNotificationStyle(float scale, float opacity);
 
 	void OpenProgressDialog(const char* str_id, std::string message, s32 min, s32 max, s32 value);
 	void UpdateProgressDialog(const char* str_id, std::string message, s32 min, s32 max, s32 value);
 	void CloseProgressDialog(const char* str_id);
 
-	void AddNotification(std::string key, float duration, std::string title, std::string text, std::string image_path);
+	/// Highlighted notifications are larger and have a gold frame. Used when a whole set is completed.
+	void AddNotification(std::string key, float duration, std::string title, std::string text, std::string image_path,
+		bool highlight = false);
 	void ClearNotifications();
 
 	void ShowToast(std::string title, std::string message, float duration = 10.0f);

@@ -243,6 +243,17 @@ bool GSRenderer::Merge(int field)
 		g_gs_device->Interlace(fs, field ^ field2, mode, offset);
 	}
 
+	g_gs_device->BeginPostProcess();
+	ApplyPostProcess(fs);
+
+	if (m_scanmask_used)
+		m_scanmask_used--;
+
+	return true;
+}
+
+void GSRenderer::ApplyPostProcess(const GSVector2i& fs)
+{
 	if (GSConfig.ShadeBoost)
 		g_gs_device->ShadeBoost();
 
@@ -254,11 +265,12 @@ bool GSRenderer::Merge(int field)
 	{
 		g_gs_device->Resize(g_gs_device->GetWindowWidth(), g_gs_device->GetWindowHeight());
 	}
+}
 
-	if (m_scanmask_used)
-		m_scanmask_used--;
-
-	return true;
+void GSRenderer::ReapplyPostProcess()
+{
+	if (g_gs_device->RestorePostProcessSource())
+		ApplyPostProcess(g_gs_device->GetCurrent()->GetSize());
 }
 
 GSVector2i GSRenderer::GetInternalResolution()

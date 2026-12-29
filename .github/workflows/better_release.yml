@@ -1,0 +1,89 @@
+# Builds this copy of PCSX2 for Windows, and publishes it to this repository's releases when something is merged.
+# The emulator's own updater looks for the newest release here.
+name: 📦 Better PCSX2 Release
+
+on:
+  push:
+    branches:
+      - master
+  pull_request: # builds and tests, but doesn't publish
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: better-release-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  name:
+    name: "Pick Release Name"
+    if: github.repository != 'PCSX2/pcsx2'
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.pick.outputs.release }}
+    steps:
+      - id: pick
+        env:
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: echo "release=better-pcsx2-${SHA:0:10}" >> "$GITHUB_OUTPUT"
+
+  windows_deps:
+    needs: name
+    name: "Windows Dependencies"
+    uses: ./.github/workflows/windows_deps_build.yml
+
+  windows:
+    needs: [name, windows_deps]
+    name: "Windows"
+    uses: ./.github/workflows/windows_build_qt.yml
+    with:
+      jobName: "Windows Build"
+      artifactPrefixName: "better-pcsx2-windows-x64"
+      configuration: CMake
+      buildSystem: cmake
+      cmakeFlags: -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DBETTER_PCSX2_RELEASE=${{ needs.name.outputs.release }}
+      timeoutMinutes: 90
+    secrets: inherit
+
+  publish:
+    needs: [name, windows]
+    name: "Package"
+    runs-on: ubuntu-latest
+    env:
+      RELEASE: ${{ needs.name.outputs.release }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: "better-pcsx2-windows-x64*"
+          path: ./artifacts
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          rm -rf ./artifacts/*-symbols
+          folder=$(find ./artifacts -mindepth 1 -maxdepth 1 -type d)
+          [ "$(echo "$folder" | wc -l)" = 1 ] || { echo "Expected one build: $folder"; exit 1; }
+          # The updater can only be used when all of these are at the top.
+          for file in pcsx2-qt.exe updater.exe resources/patches.zip resources/sounds/achievements/complete.wav; do
+            [ -f "$folder/$file" ] || { echo "Package is incomplete, $file is missing"; ls "$folder"; exit 1; }
+          done
+          (cd "$folder" && 7z a "$GITHUB_WORKSPACE/$RELEASE-windows-x64.7z" ./*)
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.RELEASE }}-package
+          path: ${{ env.RELEASE }}-windows-x64.7z
+          compression-level: 0
+
+      - name: Publish to this repository's releases
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$RELEASE" "$RELEASE-windows-x64.7z" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "PCSX2 with our changes, $(date +'%B %-d, %Y')" \
+            --notes "Download the file, extract it to a folder of its own, and run pcsx2-qt.exe. Later versions can be installed with Help > Check for Updates."

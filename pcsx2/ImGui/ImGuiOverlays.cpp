@@ -45,6 +45,7 @@
 #include <cmath>
 #include <limits>
 #include <span>
+#include <unordered_map>
 #include <tuple>
 
 InputRecordingUI::InputRecordingData g_InputRecordingData;
@@ -1388,6 +1389,11 @@ namespace SaveStateSelectorUI
 		};
 	} // namespace
 
+	/// Previews of slots which are this far away from the selected one are thrown away again.
+	static constexpr s32 MAX_LOADED_DISTANCE = 16;
+
+	static ListEntry* GetListEntry(s32 slot);
+	static void ClearList();
 	static void InitializePlaceholderListEntry(ListEntry* li, std::string path, s32 slot);
 	static void InitializeListEntry(const std::string& serial, u32 crc, ListEntry* li, s32 slot);
 
@@ -1415,7 +1421,10 @@ namespace SaveStateSelectorUI
 	static std::string s_next_legend;
 	static std::string s_close_legend;
 
-	static std::array<ListEntry, VMManager::NUM_SAVE_STATE_SLOTS> s_slots;
+	// Only has the slots which were on screen, reading all the screenshots at once would take too long.
+	static std::unordered_map<s32, ListEntry> s_slots;
+	static std::string s_list_serial;
+	static u32 s_list_crc = 0;
 	static std::atomic_int32_t s_current_slot{0};
 
 	static float s_open_time = 0.0f;
@@ -1465,23 +1474,37 @@ void SaveStateSelectorUI::Close()
 	s_close_legend = {};
 }
 
-void SaveStateSelectorUI::RefreshList(const std::string& serial, u32 crc)
+void SaveStateSelectorUI::ClearList()
 {
-	for (ListEntry& entry : s_slots)
+	for (auto& it : s_slots)
 	{
-		if (entry.preview_texture)
-			g_gs_device->Recycle(entry.preview_texture.release());
+		if (it.second.preview_texture)
+			g_gs_device->Recycle(it.second.preview_texture.release());
 	}
 
-	for (u32 i = 0; i < VMManager::NUM_SAVE_STATE_SLOTS; i++)
-		InitializeListEntry(serial, crc, &s_slots[i], static_cast<s32>(i + 1));
+	s_slots.clear();
+}
+
+void SaveStateSelectorUI::RefreshList(const std::string& serial, u32 crc)
+{
+	ClearList();
+	s_list_serial = serial;
+	s_list_crc = crc;
+}
+
+SaveStateSelectorUI::ListEntry* SaveStateSelectorUI::GetListEntry(s32 slot)
+{
+	const auto [it, inserted] = s_slots.try_emplace(slot);
+	if (inserted)
+		InitializeListEntry(s_list_serial, s_list_crc, &it->second, slot);
+
+	return &it->second;
 }
 
 void SaveStateSelectorUI::Clear()
 {
 	// called on CPU thread at shutdown, textures should already be deleted
-	for (ListEntry& li : s_slots)
-		li = {};
+	s_slots.clear();
 
 	s_current_slot.store(0, std::memory_order_release);
 }
@@ -1489,12 +1512,7 @@ void SaveStateSelectorUI::Clear()
 void SaveStateSelectorUI::DestroyTextures()
 {
 	Close();
-
-	for (ListEntry& entry : s_slots)
-	{
-		if (entry.preview_texture)
-			g_gs_device->Recycle(entry.preview_texture.release());
-	}
+	ClearList();
 }
 
 void SaveStateSelectorUI::RefreshHotkeyLegend()
@@ -1633,12 +1651,19 @@ void SaveStateSelectorUI::Draw()
 			const float item_height = std::floor(image_size.y + padding * 2.0f);
 			const float text_indent = image_size.x + padding + padding;
 
-			for (size_t i = 0; i < s_slots.size(); i++)
+			// The selected slot always has to be drawn, because it moves the list.
+			const s32 first_visible = static_cast<s32>(ImGui::GetScrollY() / item_height);
+			const s32 last_visible = static_cast<s32>((ImGui::GetScrollY() + ImGui::GetWindowHeight()) / item_height);
+
+			for (s32 i = 0; i < VMManager::NUM_SAVE_STATE_SLOTS; i++)
 			{
-				const ListEntry& entry = s_slots[i];
+				if (i != current_slot && (i < first_visible || i > last_visible))
+					continue;
+
+				const ListEntry& entry = *GetListEntry(i + 1);
 				const float y_start = item_height * static_cast<float>(i);
 
-				if (i == static_cast<size_t>(current_slot))
+				if (i == current_slot)
 				{
 					ImGui::SetCursorPosY(y_start);
 
@@ -1696,6 +1721,20 @@ void SaveStateSelectorUI::Draw()
 				ImGui::SetCursorPosY(y_start);
 				ImGui::ItemSize(ImVec2(item_width, item_height));
 			}
+
+			// Set the size of the whole list for the scroll bar.
+			ImGui::SetCursorPosY(item_height * static_cast<float>(VMManager::NUM_SAVE_STATE_SLOTS));
+			ImGui::Dummy(ImVec2(1.0f, 0.0f));
+
+			std::erase_if(s_slots, [current_slot, first_visible, last_visible](auto& it) {
+				const s32 index = it.first - 1;
+				if (std::abs(index - current_slot) <= MAX_LOADED_DISTANCE || (index >= first_visible && index <= last_visible))
+					return false;
+
+				if (it.second.preview_texture)
+					g_gs_device->Recycle(it.second.preview_texture.release());
+				return true;
+			});
 		}
 		ImGui::EndChild();
 
@@ -1736,6 +1775,17 @@ void SaveStateSelectorUI::Draw()
 s32 SaveStateSelectorUI::GetCurrentSlot()
 {
 	return s_current_slot.load(std::memory_order_acquire) + 1;
+}
+
+void SaveStateSelectorUI::SetCurrentSlot(s32 slot)
+{
+	s_current_slot.store(std::clamp(slot, 1, VMManager::NUM_SAVE_STATE_SLOTS) - 1, std::memory_order_release);
+}
+
+void SaveStateSelectorUI::SelectLatestSlot()
+{
+	const auto states = VMManager::GetSaveStates(VMManager::GetDiscSerial(), VMManager::GetDiscCRC());
+	SetCurrentSlot(VMManager::GetLatestSaveStateSlot(states).value_or(1));
 }
 
 void SaveStateSelectorUI::LoadCurrentSlot()

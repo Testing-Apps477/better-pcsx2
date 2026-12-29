@@ -64,6 +64,7 @@ endif()
 # Main pcsx2 source
 set(pcsx2Sources
 	Achievements.cpp
+	SoundEffect.cpp
 	BuildVersion.cpp
 	Cache.cpp
 	COP0.cpp
@@ -191,6 +192,8 @@ set(pcsx2Headers
 	R5900OpcodeTables.h
 	SaveState.h
 	ShaderCacheVersion.h
+	SoundEffect.h
+	ForkInfo.h
 	Sifcmd.h
 	Sif.h
 	SIO/Sio.h
@@ -850,6 +853,7 @@ set(pcsx2HostHeaders
 
 set(pcsx2ImGuiSources
 	ImGui/FullscreenUI.cpp
+	ImGui/FullscreenUI_QuickMenu.cpp
 	ImGui/FullscreenUI_Settings.cpp
 	ImGui/ImGuiFullscreen.cpp
 	ImGui/ImGuiManager.cpp
@@ -866,11 +870,13 @@ set(pcsx2ImGuiHeaders
 )
 
 set(pcsx2InputSources
+	Input/HotkeyFilter.cpp
 	Input/InputManager.cpp
 	Input/InputSource.cpp
 	Input/SDLInputSource.cpp
 )
 set(pcsx2InputHeaders
+	Input/HotkeyFilter.h
 	Input/InputManager.h
 	Input/InputSource.h
 	Input/SDLInputSource.h

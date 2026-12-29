@@ -70,6 +70,18 @@ namespace Achievements
 	/// Play achievement related sounds effects
 	void PlayAchievementSound(bool is_specific_sound_enabled, const std::string& custom_sound_name, const std::string& default_sound_name);
 
+	/// Which popup to show from the settings, to see and hear it without having to earn it.
+	enum class PreviewType
+	{
+		Unlock,
+		Complete,
+		Leaderboard,
+	};
+
+	/// Shows a sample popup with its sound, using the current settings. Works without a game, as long as something
+	/// is being drawn (Big Picture mode or a game). Must be called on the CPU thread.
+	void ShowPreview(PreviewType type);
+
 	/// Re-enables hardcode mode if it is enabled in the settings.
 	bool ResetHardcoreMode(bool is_booting);
 
@@ -104,6 +116,9 @@ namespace Achievements
 
 	/// Returns true if the current game has any achievements.
 	bool HasAchievements();
+
+	/// Returns the number of unlocked and all achievements of the current game. Should be called with the lock held.
+	bool GetUnlockCounts(u32* unlocked, u32* total);
 
 	/// Returns true if the current game has any leaderboards.
 	bool HasLeaderboards();

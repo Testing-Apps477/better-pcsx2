@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
 // SPDX-License-Identifier: GPL-3.0+
 
+#include "MainWindow.h"
 #include "QtHost.h"
 #include "QtUtils.h"
 #include "Settings/ControllerSettingsWindow.h"
@@ -17,9 +18,13 @@
 #include "common/FileSystem.h"
 
 #include <array>
+#include <map>
 #include <QtWidgets/QInputDialog>
+#include <QtWidgets/QMenu>
 #include <QtWidgets/QMessageBox>
+#include <QtWidgets/QScrollArea>
 #include <QtWidgets/QTextEdit>
+#include <QtWidgets/QToolButton>
 
 static constexpr const std::array<char, 4> s_mtap_slot_names = {{'A', 'B', 'C', 'D'}};
 
@@ -27,8 +32,21 @@ ControllerSettingsWindow::ControllerSettingsWindow()
 	: QWidget(nullptr)
 {
 	m_ui.setupUi(this);
+	QtUtils::FitWindowToScreen(this, g_main_window);
 
 	setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
+
+	// Which controllers use the selected profile by themselves.
+	m_automatic = new QToolButton(this);
+	m_automatic->setText(tr("Use For Controllers"));
+	m_automatic->setIcon(QIcon::fromTheme("controller-fill"));
+	m_automatic->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+	m_automatic->setPopupMode(QToolButton::InstantPopup);
+	m_automatic->setToolTip(tr("Uses this profile whenever one of the selected controllers is connected, also during a game.\n"
+							   "A profile which is set for a game in its properties is used instead."));
+	m_automatic->setMenu(new QMenu(m_automatic));
+	m_ui.horizontalLayout->insertWidget(m_ui.horizontalLayout->indexOf(m_ui.deleteProfile) + 1, m_automatic);
+	connect(m_automatic->menu(), &QMenu::aboutToShow, this, &ControllerSettingsWindow::onAutomaticMenuAboutToShow);
 
 	refreshProfileList();
 	createWidgets();
@@ -91,8 +109,9 @@ void ControllerSettingsWindow::onCurrentProfileChanged(int index)
 void ControllerSettingsWindow::onNewProfileClicked()
 {
 	const QString profile_name(QInputDialog::getText(this, tr("Create Input Profile"),
-		tr("Custom input profiles are used to override the Shared input profile for specific games.\n"
-		   "To apply a custom input profile to a game, go to its Game Properties, then change the 'Input Profile' on the Summary tab.\n\n"
+		tr("Custom input profiles are used to override the Shared input profile for specific games or controllers.\n"
+		   "To apply a custom input profile to a game, go to its Game Properties, then change the 'Input Profile' on the Summary tab.\n"
+		   "To use it whenever a controller is connected, choose the controller under 'Use For Controllers'.\n\n"
 		   "Enter the name for the new input profile:")));
 	if (profile_name.isEmpty())
 		return;
@@ -216,6 +235,7 @@ void ControllerSettingsWindow::onRenameProfileClicked()
 		}
 	}
 
+	updateAutomaticProfiles(m_profile_name, profile_name);
 	refreshProfileList();
 	switchProfile({profile_name});
 }
@@ -237,9 +257,75 @@ void ControllerSettingsWindow::onDeleteProfileClicked()
 		return;
 	}
 
+	updateAutomaticProfiles(m_profile_name, {});
+
 	// switch back to global
 	refreshProfileList();
 	switchProfile({});
+}
+
+void ControllerSettingsWindow::updateAutomaticProfiles(const QString& old_name, const QString& new_name)
+{
+	const std::string old_profile(old_name.toStdString());
+	{
+		auto lock = Host::GetSettingsLock();
+		SettingsInterface* si = Host::Internal::GetBaseSettingsLayer();
+		for (const auto& [key, profile] : si->GetKeyValueList(VMManager::CONTROLLER_PROFILES_SECTION))
+		{
+			if (profile != old_profile)
+				continue;
+
+			if (new_name.isEmpty())
+				si->DeleteValue(VMManager::CONTROLLER_PROFILES_SECTION, key.c_str());
+			else
+				si->SetStringValue(VMManager::CONTROLLER_PROFILES_SECTION, key.c_str(), new_name.toStdString().c_str());
+		}
+	}
+	Host::CommitBaseSettingChanges();
+	Host::RunOnCPUThread(&VMManager::UpdateControllerInputProfile);
+}
+
+void ControllerSettingsWindow::onAutomaticMenuAboutToShow()
+{
+	QMenu* menu = m_automatic->menu();
+	menu->clear();
+
+	// Also show the ones which aren't connected right now.
+	std::map<std::string, std::string> controllers;
+	{
+		auto lock = Host::GetSettingsLock();
+		for (const auto& [key, profile] : Host::Internal::GetBaseSettingsLayer()->GetKeyValueList(VMManager::CONTROLLER_PROFILES_SECTION))
+			controllers.emplace(key, profile);
+	}
+	for (const QPair<QString, QString>& device : m_device_list)
+	{
+		if (device.first != QStringLiteral("Keyboard") && device.first != QStringLiteral("Mouse"))
+			controllers.emplace(VMManager::GetControllerProfileKey(device.second.toStdString()), std::string());
+	}
+
+	if (controllers.empty())
+	{
+		menu->addAction(tr("Connect a controller first"))->setEnabled(false);
+		return;
+	}
+
+	const std::string current_profile(m_profile_name.toStdString());
+	for (const auto& [key, profile] : controllers)
+	{
+		const QString name(QString::fromStdString(key));
+		QAction* action = menu->addAction(
+			(profile.empty() || profile == current_profile) ? name : tr("%1 (now uses %2)").arg(name).arg(QString::fromStdString(profile)));
+		action->setCheckable(true);
+		action->setChecked(profile == current_profile);
+		connect(action, &QAction::toggled, this, [this, key](bool checked) {
+			if (checked)
+				Host::SetBaseStringSettingValue(VMManager::CONTROLLER_PROFILES_SECTION, key.c_str(), m_profile_name.toStdString().c_str());
+			else
+				Host::RemoveBaseSettingValue(VMManager::CONTROLLER_PROFILES_SECTION, key.c_str());
+			Host::CommitBaseSettingChanges();
+			Host::RunOnCPUThread(&VMManager::UpdateControllerInputProfile);
+		});
+	}
 }
 
 void ControllerSettingsWindow::onMappingSettingsClicked()
@@ -274,6 +360,11 @@ void ControllerSettingsWindow::onRestoreDefaultsClicked()
 void ControllerSettingsWindow::onInputDevicesEnumerated(const QList<QPair<QString, QString>>& devices)
 {
 	m_device_list = devices;
+	if (m_hotkey_settings)
+	{
+		for (const QPair<QString, QString>& device : devices)
+			m_hotkey_settings->addDevice(device.first, device.second);
+	}
 	for (const QPair<QString, QString>& device : devices)
 		m_global_settings->addDeviceToList(device.first, device.second);
 }
@@ -282,6 +373,8 @@ void ControllerSettingsWindow::onInputDeviceConnected(const QString& identifier,
 {
 	m_device_list.emplace_back(identifier, device_name);
 	m_global_settings->addDeviceToList(identifier, device_name);
+	if (m_hotkey_settings)
+		m_hotkey_settings->addDevice(identifier, device_name);
 	g_emu_thread->enumerateVibrationMotors();
 }
 
@@ -297,6 +390,8 @@ void ControllerSettingsWindow::onInputDeviceDisconnected(const QString& identifi
 	}
 
 	m_global_settings->removeDeviceFromList(identifier);
+	if (m_hotkey_settings)
+		m_hotkey_settings->removeDevice(identifier);
 	g_emu_thread->enumerateVibrationMotors();
 }
 
@@ -411,6 +506,15 @@ void ControllerSettingsWindow::createWidgets()
 	QSignalBlocker sb(m_ui.settingsContainer);
 	QSignalBlocker sb2(m_ui.settingsCategory);
 
+	// The controller pages have a fixed layout, which is larger than some screens.
+	const auto add_page = [this](QWidget* page) {
+		QScrollArea* scroll_area = new QScrollArea(m_ui.settingsContainer);
+		scroll_area->setFrameStyle(QFrame::NoFrame);
+		scroll_area->setWidgetResizable(true);
+		scroll_area->setWidget(page);
+		m_ui.settingsContainer->addWidget(scroll_area);
+	};
+
 	while (m_ui.settingsContainer->count() > 0)
 	{
 		QWidget* widget = m_ui.settingsContainer->widget(m_ui.settingsContainer->count() - 1);
@@ -431,7 +535,7 @@ void ControllerSettingsWindow::createWidgets()
 		m_ui.settingsCategory->addItem(item);
 		m_ui.settingsCategory->setCurrentRow(0);
 		m_global_settings = new ControllerGlobalSettingsWidget(m_ui.settingsContainer, this);
-		m_ui.settingsContainer->addWidget(m_global_settings);
+		add_page(m_global_settings);
 		connect(m_global_settings, &ControllerGlobalSettingsWidget::bindingSetupChanged, this, &ControllerSettingsWindow::createWidgets);
 		for (const QPair<QString, QString>& dev : m_device_list)
 			m_global_settings->addDeviceToList(dev.first, dev.second);
@@ -452,7 +556,7 @@ void ControllerSettingsWindow::createWidgets()
 			continue;
 
 		m_port_bindings[global_slot] = new ControllerBindingWidget(m_ui.settingsContainer, this, global_slot);
-		m_ui.settingsContainer->addWidget(m_port_bindings[global_slot]);
+		add_page(m_port_bindings[global_slot]);
 
 		const Pad::ControllerInfo* ci = Pad::GetControllerInfo(m_port_bindings[global_slot]->getControllerType());
 		const QString display_name(QString::fromUtf8(ci ? ci->GetLocalizedName() : "Unknown"));
@@ -477,7 +581,7 @@ void ControllerSettingsWindow::createWidgets()
 	for (u32 port = 0; port < USB::NUM_PORTS; port++)
 	{
 		m_usb_bindings[port] = new USBDeviceWidget(m_ui.settingsContainer, this, port);
-		m_ui.settingsContainer->addWidget(m_usb_bindings[port]);
+		add_page(m_usb_bindings[port]);
 
 		const std::string dtype(getStringValue(fmt::format("USB{}", port + 1).c_str(), "Type", "None"));
 		const QString display_name(qApp->translate("USB", USB::GetDeviceName(dtype)));
@@ -497,12 +601,13 @@ void ControllerSettingsWindow::createWidgets()
 		item->setIcon(QIcon::fromTheme("keyboard-fill"));
 		m_ui.settingsCategory->addItem(item);
 		m_hotkey_settings = new HotkeySettingsWidget(m_ui.settingsContainer, this);
-		m_ui.settingsContainer->addWidget(m_hotkey_settings);
+		add_page(m_hotkey_settings);
 	}
 
 	QtUtils::InstallSettingsWheelFilter(m_ui.settingsContainer);
 
 	m_ui.applyProfile->setEnabled(isEditingProfile());
+	m_automatic->setEnabled(isEditingProfile());
 	m_ui.renameProfile->setEnabled(isEditingProfile());
 	m_ui.deleteProfile->setEnabled(isEditingProfile());
 	m_ui.restoreDefaults->setEnabled(isEditingGlobalSettings());

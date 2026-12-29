@@ -32,6 +32,11 @@ namespace SaveStateSelectorUI
 	void SelectPreviousSlot(bool open_selector);
 
 	s32 GetCurrentSlot();
+	void SetCurrentSlot(s32 slot);
+
+	/// Selects the slot of the running game's newest save state, or the first slot if it has none.
+	void SelectLatestSlot();
+
 	void LoadCurrentSlot();
 	void LoadCurrentBackupSlot();
 	void SaveCurrentSlot();

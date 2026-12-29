@@ -465,6 +465,8 @@ void FullscreenUI::OnVMDestroyed()
 		s_pause_menu_was_open = false;
 		s_was_paused_on_quick_menu_open = false;
 		s_current_pause_submenu = PauseSubMenu::None;
+		CloseQuickMenu();
+		ResetQuickMenu();
 		ReturnToMainWindow();
 	});
 }
@@ -479,6 +481,7 @@ void FullscreenUI::OnVMResumed()
 			return;
 
 		if (s_current_main_window == MainWindowType::PauseMenu ||
+			s_current_main_window == MainWindowType::QuickMenu ||
 			s_current_main_window == MainWindowType::Settings ||
 			s_current_main_window == MainWindowType::Achievements ||
 			s_current_main_window == MainWindowType::Leaderboards)
@@ -486,6 +489,7 @@ void FullscreenUI::OnVMResumed()
 			s_current_main_window = MainWindowType::None;
 			s_current_pause_submenu = PauseSubMenu::None;
 			s_pause_menu_was_open = false;
+			CloseQuickMenu();
 			QueueResetFocus(FocusResetType::WindowChanged);
 		}
 	});
@@ -560,6 +564,7 @@ void FullscreenUI::ClosePauseMenu()
 	s_current_main_window = MainWindowType::None;
 	s_current_pause_submenu = PauseSubMenu::None;
 	s_pause_menu_was_open = false;
+	CloseQuickMenu();
 	QueueResetFocus(FocusResetType::WindowChanged);
 }
 
@@ -572,8 +577,14 @@ void FullscreenUI::OpenPauseSubMenu(PauseSubMenu submenu)
 
 void FullscreenUI::Shutdown(bool clear_state)
 {
+	CloseQuickMenu();
+	if (s_current_main_window == MainWindowType::QuickMenu)
+		s_current_main_window = MainWindowType::None;
+
 	if (clear_state)
 	{
+		// The window can be gone before OnVMDestroyed() gets here.
+		ResetQuickMenu();
 		CancelAllHddOperations();
 		CloseSaveStateSelector();
 		CloseCoverDownloaderWindow();
@@ -678,6 +689,9 @@ void FullscreenUI::Render()
 		case MainWindowType::PauseMenu:
 			DrawPauseMenu(s_current_main_window);
 			break;
+		case MainWindowType::QuickMenu:
+			DrawQuickMenu();
+			break;
 		case MainWindowType::Achievements:
 			Achievements::DrawAchievementsWindow();
 			break;
@@ -767,7 +781,11 @@ void FullscreenUI::InvalidateCoverCache()
 
 void FullscreenUI::ReturnToPreviousWindow()
 {
-	if (VMManager::HasValidVM() && s_pause_menu_was_open)
+	if (VMManager::HasValidVM() && s_quick_menu_was_open)
+	{
+		SwitchToQuickMenu();
+	}
+	else if (VMManager::HasValidVM() && s_pause_menu_was_open)
 	{
 		s_current_main_window = MainWindowType::PauseMenu;
 		QueueResetFocus(FocusResetType::WindowChanged);
@@ -837,7 +855,7 @@ ImGuiFullscreen::FileSelectorFilters FullscreenUI::GetDiscImageFilters()
 
 ImGuiFullscreen::FileSelectorFilters FullscreenUI::GetAudioFileFilters()
 {
-	return {"*.wav"};
+	return {"*.wav", "*.mp3"};
 }
 
 ImGuiFullscreen::FileSelectorFilters FullscreenUI::GetImageFileFilters()
@@ -2017,7 +2035,9 @@ void FullscreenUI::InitializePlaceholderSaveStateListEntry(SaveStateListEntry* l
 	li->path = {};
 	li->timestamp = 0;
 	li->slot = slot;
-	li->preview_texture = {};
+	if (li->preview_texture)
+		s_cleanup_textures.push_back(std::move(li->preview_texture));
+	li->preview_loaded = true;
 }
 
 bool FullscreenUI::InitializeSaveStateListEntry(
@@ -2031,13 +2051,27 @@ bool FullscreenUI::InitializeSaveStateListEntry(
 		return false;
 	}
 
-	li->title = fmt::format("{}##game_slot_{}", TinyString::from_format(FSUI_FSTR("{0} Slot {1}"), backup ? "Backup Save" : "Save", slot), slot);
-	li->summary = fmt::format(FSUI_FSTR("Saved {}"), TimeToPrintableString(sd.ModificationTime));
-	li->slot = slot;
-	li->timestamp = sd.ModificationTime;
-	li->path = std::move(filename);
+	InitializeSaveStateListEntry(li, VMManager::SaveStateInfo{std::move(filename), sd.Size, sd.ModificationTime, slot, backup});
+	LoadSaveStateListEntryPreview(li);
+	return true;
+}
 
+void FullscreenUI::InitializeSaveStateListEntry(SaveStateListEntry* li, VMManager::SaveStateInfo state)
+{
+	li->title = fmt::format("{}##game_slot_{}{}",
+		TinyString::from_format(FSUI_FSTR("{0} Slot {1}"), state.backup ? "Backup Save" : "Save", state.slot),
+		state.slot, state.backup ? "_backup" : "");
+	li->summary = fmt::format(FSUI_FSTR("Saved {}"), TimeToPrintableString(state.modification_time));
+	li->slot = state.slot;
+	li->timestamp = state.modification_time;
+	li->path = std::move(state.path);
 	li->preview_texture.reset();
+	li->preview_loaded = false;
+}
+
+void FullscreenUI::LoadSaveStateListEntryPreview(SaveStateListEntry* li)
+{
+	li->preview_loaded = true;
 
 	u32 screenshot_width, screenshot_height;
 	std::vector<u32> screenshot_pixels;
@@ -2053,8 +2087,6 @@ bool FullscreenUI::InitializeSaveStateListEntry(
 				g_gs_device->Recycle(li->preview_texture.release());
 		}
 	}
-
-	return true;
 }
 
 void FullscreenUI::ClearSaveStateEntryList()
@@ -2071,19 +2103,30 @@ u32 FullscreenUI::PopulateSaveStateListEntries(const std::string& title, const s
 {
 	ClearSaveStateEntryList();
 
-	for (s32 i = 1; i <= VMManager::NUM_SAVE_STATE_SLOTS; i++)
-	{
-		SaveStateListEntry li;
-		if (InitializeSaveStateListEntry(&li, title, serial, crc, i) || !s_save_state_selector_loading)
-			s_save_state_selector_slots.push_back(std::move(li));
+	std::vector<VMManager::SaveStateInfo> states = VMManager::GetSaveStates(serial, crc);
+	const s32 latest_slot = VMManager::GetLatestSaveStateSlot(states).value_or(1);
 
-		if (s_save_state_selector_loading)
-		{
-			SaveStateListEntry bli;
-			if (InitializeSaveStateListEntry(&bli, title, serial, crc, i, true))
-				s_save_state_selector_slots.push_back(std::move(bli));
-		}
+	s_save_state_selector_focus_index = 0;
+	s32 next_slot = 1;
+	const auto add_empty_slots = [&next_slot](s32 end) {
+		// Empty slots are only useful for saving.
+		for (; next_slot < end && !s_save_state_selector_loading; next_slot++)
+			InitializePlaceholderSaveStateListEntry(&s_save_state_selector_slots.emplace_back(), next_slot);
+	};
+
+	for (VMManager::SaveStateInfo& state : states)
+	{
+		if (state.slot < 1 || (state.backup && !s_save_state_selector_loading))
+			continue;
+
+		add_empty_slots(state.slot);
+		next_slot = state.slot + 1;
+		if (state.slot == latest_slot && !state.backup)
+			s_save_state_selector_focus_index = static_cast<s32>(s_save_state_selector_slots.size());
+
+		InitializeSaveStateListEntry(&s_save_state_selector_slots.emplace_back(), std::move(state));
 	}
+	add_empty_slots(VMManager::NUM_SAVE_STATE_SLOTS + 1);
 
 	return static_cast<u32>(s_save_state_selector_slots.size());
 }
@@ -2218,9 +2261,13 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
 			(static_cast<float>(ImGui::GetWindowWidth()) - (item_width_with_spacing * static_cast<float>(grid_count_x))) * 0.5f;
 
 		u32 grid_x = 0;
+		u32 previews_loaded = 0;
+		bool loaded_preview = false;
 		for (u32 i = 0; i < s_save_state_selector_slots.size();)
 		{
-			if (i == 0)
+			const bool is_focus_item = (static_cast<s32>(i) == s_save_state_selector_focus_index);
+			const bool reset_focus = is_focus_item && IsFocusResetQueued();
+			if (reset_focus)
 				ResetFocusHere();
 
 			if (static_cast<s32>(i) == s_save_state_selector_submenu_index)
@@ -2286,9 +2333,18 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
 						{
 							ShowToast(ICON_FA_TRASH, fmt::format(FSUI_FSTR("{} deleted."), ImGuiFullscreen::RemoveHash(entry.title)));
 							if (s_save_state_selector_loading)
+							{
+								if (entry.preview_texture)
+									s_cleanup_textures.push_back(std::move(entry.preview_texture));
 								s_save_state_selector_slots.erase(s_save_state_selector_slots.begin() + i);
+								s_save_state_selector_focus_index = std::max(std::min(static_cast<s32>(i),
+									static_cast<s32>(s_save_state_selector_slots.size()) - 1), 0);
+							}
 							else
+							{
 								InitializePlaceholderSaveStateListEntry(&entry, entry.slot);
+								s_save_state_selector_focus_index = static_cast<s32>(i);
+							}
 
 							// Close if this was the last state.
 							if (s_save_state_selector_slots.empty())
@@ -2353,13 +2409,33 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
 				ImGui::SameLine(start_x + static_cast<float>(grid_x) * (item_width + item_spacing));
 			}
 
-			const SaveStateListEntry& entry = s_save_state_selector_slots[i];
+			SaveStateListEntry& entry = s_save_state_selector_slots[i];
 			const ImGuiID id = window->GetID(static_cast<int>(i));
 			const ImVec2 pos(window->DC.CursorPos);
 			ImRect bb(pos, pos + item_size);
 			ImGui::ItemSize(item_size);
-			if (ImGui::ItemAdd(bb, id))
+			const bool visible = ImGui::ItemAdd(bb, id);
+			if (reset_focus)
 			{
+				ImGui::SetFocusID(id, window);
+				ImGui::SetScrollHereY(0.5f);
+			}
+			if (!visible && entry.preview_texture && previews_loaded >= MAX_SAVE_STATE_PREVIEWS)
+			{
+				s_cleanup_textures.push_back(std::move(entry.preview_texture));
+				entry.preview_loaded = false;
+			}
+			previews_loaded += static_cast<u32>(entry.preview_texture != nullptr);
+
+			if (visible)
+			{
+				// Only read one screenshot per frame, so that the list opens quickly and scrolls smoothly.
+				if (!entry.preview_loaded && !loaded_preview)
+				{
+					LoadSaveStateListEntryPreview(&entry);
+					loaded_preview = true;
+				}
+
 				bool held;
 				bool hovered;
 				bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held, 0);
@@ -4124,7 +4200,7 @@ void FullscreenUI::SwitchToAchievementsWindow()
 	if (!Achievements::PrepareAchievementsWindow())
 		return;
 
-	if (s_current_main_window != MainWindowType::PauseMenu)
+	if (s_current_main_window != MainWindowType::PauseMenu && s_current_main_window != MainWindowType::QuickMenu)
 	{
 		PauseForMenuOpen(false);
 		ForceKeyNavEnabled();
@@ -4168,7 +4244,7 @@ void FullscreenUI::SwitchToLeaderboardsWindow()
 	if (!Achievements::PrepareLeaderboardsWindow())
 		return;
 
-	if (s_current_main_window != MainWindowType::PauseMenu)
+	if (s_current_main_window != MainWindowType::PauseMenu && s_current_main_window != MainWindowType::QuickMenu)
 	{
 		PauseForMenuOpen(false);
 		ForceKeyNavEnabled();

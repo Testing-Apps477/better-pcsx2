@@ -873,6 +873,10 @@ bool Pcsx2Config::GSOptions::OptionsAreEqual(const GSOptions& right) const
 		OpEqu(ShadeBoost_Contrast) &&
 		OpEqu(ShadeBoost_Saturation) &&
 		OpEqu(ShadeBoost_Gamma) &&
+		OpEqu(ShadeBoost_Vibrance) &&
+		OpEqu(ShadeBoost_Vignette) &&
+		OpEqu(ShadeBoost_Bloom) &&
+		OpEqu(ShadeBoost_ToneMapping) &&
 		OpEqu(PNGCompressionLevel) &&
 		OpEqu(SaveDrawStart) &&
 		OpEqu(SaveDrawCount) &&
@@ -1098,6 +1102,10 @@ void Pcsx2Config::GSOptions::LoadSave(SettingsWrapper& wrap)
 	SettingsWrapBitfield(ShadeBoost_Contrast);
 	SettingsWrapBitfield(ShadeBoost_Saturation);
 	SettingsWrapBitfield(ShadeBoost_Gamma);
+	SettingsWrapBitfield(ShadeBoost_Vibrance);
+	SettingsWrapBitfield(ShadeBoost_Vignette);
+	SettingsWrapBitfield(ShadeBoost_Bloom);
+	SettingsWrapBitfield(ShadeBoost_ToneMapping);
 	SettingsWrapBitfield(ExclusiveFullscreenControl);
 	SettingsWrapBitfieldEx(PNGCompressionLevel, "png_compression_level");
 	SettingsWrapBitfieldEx(SaveDrawStart, "SaveDrawStart");
@@ -1911,6 +1919,7 @@ Pcsx2Config::AchievementsOptions::AchievementsOptions()
 	InfoSound = true;
 	UnlockSound = true;
 	LBSubmitSound = true;
+	CompleteSound = true;
 	Overlays = true;
 	LBOverlays = true;
 }
@@ -1930,6 +1939,7 @@ void Pcsx2Config::AchievementsOptions::LoadSave(SettingsWrapper& wrap)
 	SettingsWrapBitBool(InfoSound);
 	SettingsWrapBitBool(UnlockSound);
 	SettingsWrapBitBool(LBSubmitSound);
+	SettingsWrapBitBool(CompleteSound);
 	SettingsWrapBitBool(Overlays);
 	SettingsWrapBitBool(LBOverlays);
 	SettingsWrapEntry(NotificationsDuration);
@@ -1939,19 +1949,25 @@ void Pcsx2Config::AchievementsOptions::LoadSave(SettingsWrapper& wrap)
 	SettingsWrapEntry(InfoSoundName);
 	SettingsWrapEntry(UnlockSoundName);
 	SettingsWrapEntry(LBSubmitSoundName);
+	SettingsWrapEntry(CompleteSoundName);
+	SettingsWrapEntry(NotificationScale);
+	SettingsWrapEntry(NotificationOpacity);
 
 	if (wrap.IsLoading())
 	{
 		//Clamp in case setting was updated manually using the INI
 		NotificationsDuration = std::clamp(NotificationsDuration, MINIMUM_NOTIFICATION_DURATION, MAXIMUM_NOTIFICATION_DURATION);
 		LeaderboardsDuration = std::clamp(LeaderboardsDuration, MINIMUM_NOTIFICATION_DURATION, MAXIMUM_NOTIFICATION_DURATION);
+		NotificationScale = std::clamp(NotificationScale, MINIMUM_NOTIFICATION_SCALE, MAXIMUM_NOTIFICATION_SCALE);
+		NotificationOpacity = std::clamp(NotificationOpacity, MINIMUM_NOTIFICATION_OPACITY, MAXIMUM_NOTIFICATION_OPACITY);
 	}
 }
 
 bool Pcsx2Config::AchievementsOptions::operator==(const AchievementsOptions& right) const
 {
 	return OpEqu(bitset) && OpEqu(NotificationsDuration) && OpEqu(LeaderboardsDuration) &&
-		   OpEqu(OverlayPosition) && OpEqu(NotificationPosition);
+		   OpEqu(OverlayPosition) && OpEqu(NotificationPosition) &&
+		   OpEqu(NotificationScale) && OpEqu(NotificationOpacity);
 }
 
 bool Pcsx2Config::AchievementsOptions::operator!=(const AchievementsOptions& right) const

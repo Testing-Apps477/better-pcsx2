@@ -26,6 +26,8 @@
 #include <vector>
 
 class EEMemoryInterface;
+class Error;
+class SettingsInterface;
 class IOPMemoryInterface;
 
 namespace Patch
@@ -128,11 +130,27 @@ namespace Patch
 	extern const char* CHEATS_CONFIG_SECTION;
 	extern const char* PATCH_ENABLE_CONFIG_KEY;
 	extern const char* PATCH_DISABLE_CONFIG_KEY;
+	extern const char* CHEAT_FAVORITE_CONFIG_KEY;
+	extern const char* CHEAT_ORDER_CONFIG_KEY;
 
 	extern std::vector<PatchInfo> GetPatchInfo(const std::string_view serial, u32 crc, bool cheats, bool showAllCRCS, u32* num_unlabelled_patches);
 
 	/// Returns the path to a new cheat/patch pnach for the specified serial and CRC.
 	extern std::string GetPnachFilename(const std::string_view serial, u32 crc, bool cheats);
+
+	/// Sorts cheats by the favorites and the order in the game settings. Cheats without a position are sorted by name.
+	extern void SortCheats(std::vector<PatchInfo>* cheats, const SettingsInterface& si);
+
+	/// Adds a cheat to the favorites in the game settings, or removes it.
+	extern void SetCheatFavorite(SettingsInterface& si, const std::string& name, bool favorite);
+
+	/// Moves a cheat up or down in a sorted list, and stores the new order in the game settings.
+	/// Favorites stay above the other cheats. Returns false if it can't be moved further.
+	extern bool MoveCheat(SettingsInterface& si, const std::vector<PatchInfo>& sorted_cheats, const std::string& name, s32 offset);
+
+	/// Copies a pnach file to the cheats directory with a name that's loaded for the specified game.
+	/// A file which already has this name is kept with ".bak" at the end.
+	extern bool ImportCheatFile(const std::string& path, const std::string_view serial, u32 crc, u32* num_cheats, Error* error);
 
 	/// Reloads cheats/patches. If verbose is set, the number of patches loaded will be shown in the OSD.
 	extern void ReloadPatches(const std::string& serial, u32 crc, bool reload_files, bool reload_enabled_list, bool verbose, bool verbose_if_changed);

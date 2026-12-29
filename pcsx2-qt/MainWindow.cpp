@@ -32,6 +32,7 @@
 #include "pcsx2/CDVD/CDVDdiscReader.h"
 #include "pcsx2/GS.h"
 #include "pcsx2/GS/GS.h"
+#include "pcsx2/ForkInfo.h"
 #include "pcsx2/GSDumpReplayer.h"
 #include "pcsx2/GameList.h"
 #include "pcsx2/Host.h"
@@ -54,6 +55,8 @@
 
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtGui/QCloseEvent>
 #include <QtWidgets/QFileDialog>
 #include <QtWidgets/QInputDialog>
@@ -64,6 +67,9 @@
 #include <QtWidgets/QStyleFactory>
 #include <QtWidgets/QWidgetAction>
 #include <QtWidgets/QHBoxLayout>
+
+#include <algorithm>
+#include <map>
 
 #ifdef _WIN32
 #include "common/RedtapeWindows.h"
@@ -565,6 +571,7 @@ void MainWindow::connectSignals()
 	connect(m_ui.actionAboutQt, &QAction::triggered, qApp, &QApplication::aboutQt);
 	connect(m_ui.actionAbout, &QAction::triggered, this, &MainWindow::onAboutActionTriggered);
 	connect(m_ui.actionCheckForUpdates, &QAction::triggered, this, [this]() { checkForUpdates(true, true); });
+	connect(m_ui.actionCheckOfficialRelease, &QAction::triggered, this, &MainWindow::checkOfficialRelease);
 	connect(m_ui.actionOpenDataDirectory, &QAction::triggered, this, &MainWindow::onToolsOpenDataDirectoryTriggered);
 	connect(m_ui.actionCoverDownloader, &QAction::triggered, this, &MainWindow::onToolsCoverDownloaderTriggered);
 	connect(m_ui.actionControllerTester, &QAction::triggered, this, &MainWindow::onToolsControllerTesterTriggered);
@@ -2244,10 +2251,10 @@ void MainWindow::checkForUpdates(bool display_message, bool force_check)
 
 			QString message;
 #ifdef _WIN32
-			message = tr("<p>Sorry, you are trying to update a PCSX2 version which is not an official GitHub release. To "
-						 "prevent incompatibilities, the auto-updater is only enabled on official builds.</p>"
-						 "<p>To obtain an official build, please download from the link below:</p>"
-						 "<p><a href=\"https://pcsx2.net/downloads/\">https://pcsx2.net/downloads/</a></p>");
+			message = tr("<p>This is a test build, which can't be updated by itself.</p>"
+						 "<p>Please download a release from the link below:</p>"
+						 "<p><a href=\"%1\">%1</a></p>")
+						  .arg(QStringLiteral("https://github.com/%1/releases").arg(QString::fromUtf8(ForkInfo::REPOSITORY)));
 #else
 			message = tr("Automatic updating is not supported on the current platform.");
 #endif
@@ -2273,6 +2280,54 @@ void MainWindow::checkForUpdates(bool display_message, bool force_check)
 	m_auto_updater_dialog = new AutoUpdaterDialog(this);
 	connect(m_auto_updater_dialog, &AutoUpdaterDialog::updateCheckCompleted, this, &MainWindow::onUpdateCheckComplete);
 	m_auto_updater_dialog->queueUpdateCheck(display_message);
+}
+
+void MainWindow::checkOfficialRelease()
+{
+	const QString repository(QString::fromUtf8(ForkInfo::OFFICIAL_REPOSITORY));
+	const auto fetch = [this, &repository](const QString& path) -> std::optional<QJsonObject> {
+		std::vector<u8> data;
+		const std::optional<bool> result = QtHost::DownloadFile(this, tr("Checking Official PCSX2"),
+			QStringLiteral("https://api.github.com/repos/%1/%2").arg(repository, path).toStdString(), &data);
+		if (!result.value_or(false) || data.empty())
+			return std::nullopt;
+
+		return QJsonDocument::fromJson(QByteArray(reinterpret_cast<const char*>(data.data()), data.size())).object();
+	};
+
+	const std::optional<QJsonObject> release = fetch(QStringLiteral("releases/latest"));
+	if (!release.has_value())
+		return;
+
+	const std::optional<QJsonObject> changes =
+		fetch(QStringLiteral("compare/%1...master?per_page=1").arg(QString::fromUtf8(ForkInfo::OFFICIAL_COMMIT)));
+	if (!changes.has_value())
+		return;
+
+	const auto format_date = [](const QString& date) {
+		return QLocale::system().toString(QDateTime::fromString(date, Qt::ISODate).toLocalTime().date(), QLocale::LongFormat);
+	};
+	const QString url = (*release)["html_url"].toString();
+	const QString version = (*release)["tag_name"].toString();
+	const int num_changes = (*changes)["ahead_by"].toInt();
+	QString message = tr("<p>The latest official release is <b>%1</b>, from %2.</p><p>This copy has all official changes up to %3.</p>")
+						  .arg(version.toHtmlEscaped(), format_date((*release)["published_at"].toString()),
+							  format_date(QString::fromUtf8(ForkInfo::OFFICIAL_COMMIT_DATE)));
+	message += (num_changes > 0) ? tr("<p>PCSX2 has made %n newer change(s) since then.</p>", nullptr, num_changes) :
+								   tr("<p>There is nothing newer.</p>");
+	message += tr("<p>This only informs you. Nothing gets installed, because the official versions don't have the features of this copy.</p>");
+
+	QMessageBox mbox(this);
+	mbox.setWindowTitle(tr("Official PCSX2"));
+	mbox.setWindowIcon(QtHost::GetAppIcon());
+	mbox.setIcon(QMessageBox::Information);
+	mbox.setTextFormat(Qt::RichText);
+	mbox.setText(message);
+	const QPushButton* open_button = mbox.addButton(tr("Open Release Page"), QMessageBox::ActionRole);
+	mbox.addButton(QMessageBox::Close);
+	mbox.exec();
+	if (mbox.clickedButton() == open_button)
+		QtUtils::OpenURL(this, QUrl(url));
 }
 
 void MainWindow::onUpdateCheckComplete()
@@ -3780,6 +3835,10 @@ void MainWindow::loadSaveStateFile(const QString& filename, const QString& state
 	}
 }
 
+/// The number of slots directly in the save state menus, the others are in submenus.
+static constexpr size_t MAX_SAVE_STATES_IN_MENU = 10;
+static constexpr size_t SAVE_STATES_PER_SUBMENU = 50;
+
 static QString formatTimestampForSaveStateMenu(time_t timestamp)
 {
 	const QDateTime qtime(QDateTime::fromSecsSinceEpoch(static_cast<qint64>(timestamp)));
@@ -3792,7 +3851,6 @@ void MainWindow::populateLoadStateMenu(QMenu* menu, const QString& filename, con
 		return;
 
 	const bool is_right_click_menu = (menu != m_ui.menuLoadState);
-	bool has_any_states = false;
 
 	QAction* action = menu->addAction(is_right_click_menu ? tr("Load State File...") : tr("Load From File..."));
 	connect(action, &QAction::triggered, [this, filename]() {
@@ -3806,53 +3864,76 @@ void MainWindow::populateLoadStateMenu(QMenu* menu, const QString& filename, con
 
 	QAction* delete_save_states_action = menu->addAction(tr("Delete Save States..."));
 
-	const QByteArray game_serial_utf8(serial.toUtf8());
-	std::string state_filename;
-	FILESYSTEM_STAT_DATA sd;
-	if (is_right_click_menu)
+	const std::vector<VMManager::SaveStateInfo> states = VMManager::GetSaveStates(serial.toStdString(), crc);
+	const bool has_any_states = !states.empty();
+	qint64 total_size = 0;
+	std::vector<const VMManager::SaveStateInfo*> used_slots;
+	std::vector<const VMManager::SaveStateInfo*> backups;
+	for (const VMManager::SaveStateInfo& state : states)
 	{
-		state_filename = VMManager::GetSaveStateFileName(game_serial_utf8.constData(), crc, -1);
-		if (FileSystem::StatFile(state_filename.c_str(), &sd))
+		total_size += state.size;
+		if (state.slot >= 1)
 		{
-			action = menu->addAction(tr("Resume (%2)").arg(formatTimestampForSaveStateMenu(sd.ModificationTime)));
+			(state.backup ? backups : used_slots).push_back(&state);
+		}
+		else if (is_right_click_menu && !state.backup)
+		{
+			action = menu->addAction(tr("Resume (%2)").arg(formatTimestampForSaveStateMenu(state.modification_time)));
 			connect(action, &QAction::triggered, [this]() { loadSaveStateSlot(-1); });
 
 			// Make bold to indicate it's the default choice when double-clicking
 			QtUtils::MarkActionAsDefault(action);
-			has_any_states = true;
 		}
 	}
 
-	for (s32 i = 1; i <= VMManager::NUM_SAVE_STATE_SLOTS; i++)
-	{
-		FILESYSTEM_STAT_DATA sd;
-		state_filename = VMManager::GetSaveStateFileName(game_serial_utf8.constData(), crc, i);
-		if (!FileSystem::StatFile(state_filename.c_str(), &sd))
-			continue;
+	const auto add_state = [this](QMenu* target, const VMManager::SaveStateInfo& state) {
+		const QString title(state.backup ? tr("Load Backup Slot %1 (%2)") : tr("Load Slot %1 (%2)"));
+		QAction* action = target->addAction(title.arg(state.slot).arg(formatTimestampForSaveStateMenu(state.modification_time)));
+		connect(action, &QAction::triggered, [this, slot = state.slot, backup = state.backup]() { loadSaveStateSlot(slot, backup); });
+	};
 
-		action = menu->addAction(tr("Load Slot %1 (%2)").arg(i).arg(formatTimestampForSaveStateMenu(sd.ModificationTime)));
-		connect(action, &QAction::triggered, [this, i]() { loadSaveStateSlot(i); });
-		has_any_states = true;
+	if (used_slots.size() <= MAX_SAVE_STATES_IN_MENU)
+	{
+		for (const VMManager::SaveStateInfo* state : used_slots)
+			add_state(menu, *state);
+	}
+	else
+	{
+		// There are too many for one menu, so show the latest ones, and all of them in submenus.
+		std::vector<const VMManager::SaveStateInfo*> latest(used_slots);
+		std::stable_sort(latest.begin(), latest.end(), [](const auto* lhs, const auto* rhs) {
+			return lhs->modification_time > rhs->modification_time;
+		});
+		latest.resize(MAX_SAVE_STATES_IN_MENU);
+		for (const VMManager::SaveStateInfo* state : latest)
+			add_state(menu, *state);
+
+		QMenu* all_menu = menu->addMenu(tr("All Save States"));
+		for (size_t i = 0; i < used_slots.size(); i += SAVE_STATES_PER_SUBMENU)
+		{
+			const size_t end = std::min(i + SAVE_STATES_PER_SUBMENU, used_slots.size());
+			QMenu* range_menu = all_menu->addMenu(tr("Slots %1 - %2").arg(used_slots[i]->slot).arg(used_slots[end - 1]->slot));
+			for (size_t j = i; j < end; j++)
+				add_state(range_menu, *used_slots[j]);
+		}
 	}
 
-	for (s32 i = 1; i <= VMManager::NUM_SAVE_STATE_SLOTS; i++)
+	if (!backups.empty())
 	{
-		FILESYSTEM_STAT_DATA sd;
-		state_filename = VMManager::GetSaveStateFileName(game_serial_utf8.constData(), crc, i, true);
-		if (!FileSystem::StatFile(state_filename.c_str(), &sd))
-			continue;
-
-		action = menu->addAction(tr("Load Backup Slot %1 (%2)").arg(i).arg(formatTimestampForSaveStateMenu(sd.ModificationTime)));
-		connect(action, &QAction::triggered, [this, i]() { loadSaveStateSlot(i, true); });
-		has_any_states = true;
+		QMenu* backup_menu = (backups.size() <= MAX_SAVE_STATES_IN_MENU) ? menu : menu->addMenu(tr("Backups"));
+		for (const VMManager::SaveStateInfo* state : backups)
+			add_state(backup_menu, *state);
 	}
 
 	delete_save_states_action->setEnabled(has_any_states);
 	if (has_any_states)
 	{
-		connect(delete_save_states_action, &QAction::triggered, this, [this, serial, crc] {
+		const QString size_text = QLocale().formattedDataSize(total_size);
+		delete_save_states_action->setText(tr("Delete Save States (%1)...").arg(size_text));
+		connect(delete_save_states_action, &QAction::triggered, this, [this, serial, crc, size_text] {
 			if (QMessageBox::warning(this, tr("Delete Save States"),
-					tr("Are you sure you want to delete all save states for %1?\n\nThe saves will not be recoverable.").arg(serial),
+					tr("Are you sure you want to delete all save states for %1? This frees %2.\n\nThe saves will not be recoverable.")
+						.arg(serial).arg(size_text),
 					QMessageBox::Yes, QMessageBox::No) != QMessageBox::Yes)
 			{
 				return;
@@ -3878,21 +3959,39 @@ void MainWindow::populateSaveStateMenu(QMenu* menu, const QString& serial, quint
 		g_emu_thread->saveState(path);
 	});
 
+	const std::vector<VMManager::SaveStateInfo> states = VMManager::GetSaveStates(serial.toStdString(), crc);
+	std::map<s32, QString> timestamps;
+	for (const VMManager::SaveStateInfo& state : states)
+	{
+		if (!state.backup)
+			timestamps.emplace(state.slot, formatTimestampForSaveStateMenu(state.modification_time));
+	}
+
+	if (const std::optional<s32> empty_slot = VMManager::GetFirstEmptySaveStateSlot(states))
+	{
+		connect(menu->addAction(tr("Save To First Empty Slot (%1)").arg(*empty_slot)), &QAction::triggered,
+			[slot = *empty_slot]() { g_emu_thread->saveStateToSlot(slot); });
+	}
+
 	menu->addSeparator();
 
-	const QByteArray game_serial_utf8(serial.toUtf8());
-	for (s32 i = 1; i <= VMManager::NUM_SAVE_STATE_SLOTS; i++)
-	{
-		std::string filename(VMManager::GetSaveStateFileName(game_serial_utf8.constData(), crc, i));
-		FILESYSTEM_STAT_DATA sd;
-		QString timestamp;
-		if (FileSystem::StatFile(filename.c_str(), &sd))
-			timestamp = formatTimestampForSaveStateMenu(sd.ModificationTime);
-		else
-			timestamp = tr("Empty");
+	const auto add_slots = [&timestamps](QMenu* target, s32 first, s32 last) {
+		for (s32 i = first; i <= last; i++)
+		{
+			const auto it = timestamps.find(i);
+			const QString title(tr("Save Slot %1 (%2)").arg(i).arg((it != timestamps.end()) ? it->second : tr("Empty")));
+			connect(target->addAction(title), &QAction::triggered, [i]() { g_emu_thread->saveStateToSlot(i); });
+		}
+	};
 
-		QString title(tr("Save Slot %1 (%2)").arg(i).arg(timestamp));
-		connect(menu->addAction(title), &QAction::triggered, [i]() { g_emu_thread->saveStateToSlot(i); });
+	add_slots(menu, 1, static_cast<s32>(MAX_SAVE_STATES_IN_MENU));
+
+	QMenu* more_menu = menu->addMenu(tr("More Slots"));
+	for (s32 first = static_cast<s32>(MAX_SAVE_STATES_IN_MENU) + 1; first <= VMManager::NUM_SAVE_STATE_SLOTS;)
+	{
+		const s32 last = std::min(((first / 50) + 1) * 50, VMManager::NUM_SAVE_STATE_SLOTS);
+		add_slots(more_menu->addMenu(tr("Slots %1 - %2").arg(first).arg(last)), first, last);
+		first = last + 1;
 	}
 }
 

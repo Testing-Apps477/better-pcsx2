@@ -15,12 +15,20 @@
 #include "common/StringUtil.h"
 
 #include <QtCore/QDateTime>
+#include <QtCore/QPointer>
+#include <QtCore/QTimer>
+#include <QtGui/QScreen>
+#include <QtWidgets/QFrame>
+#include <QtWidgets/QHBoxLayout>
+#include <QtWidgets/QLabel>
 #include <QtWidgets/QMessageBox>
+#include <QtWidgets/QVBoxLayout>
 
-static constexpr const char* AUDIO_FILE_FILTER = QT_TRANSLATE_NOOP("AchievementSettingsWidget", "WAV Audio Files (*.wav)");
+static constexpr const char* AUDIO_FILE_FILTER = QT_TRANSLATE_NOOP("AchievementSettingsWidget", "Audio Files (*.wav *.mp3)");
 static constexpr const char* DEFAULT_INFO_SOUND_NAME = "sounds/achievements/message.wav";
 static constexpr const char* DEFAULT_UNLOCK_SOUND_NAME = "sounds/achievements/unlock.wav";
 static constexpr const char* DEFAULT_LBSUBMIT_SOUND_NAME = "sounds/achievements/lbsubmit.wav";
+static constexpr const char* DEFAULT_COMPLETE_SOUND_NAME = "sounds/achievements/complete.wav";
 
 AchievementSettingsWidget::AchievementSettingsWidget(SettingsWindow* settings_dialog, QWidget* parent)
 	: SettingsWidget(settings_dialog, parent)
@@ -37,6 +45,9 @@ AchievementSettingsWidget::AchievementSettingsWidget(SettingsWindow* settings_di
 	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.notificationSound, "Achievements", "InfoSound", true);
 	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.unlockSound, "Achievements", "UnlockSound", true);
 	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.lbSound, "Achievements", "LBSubmitSound", true);
+	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.completeSound, "Achievements", "CompleteSound", true);
+	SettingWidgetBinder::BindWidgetToIntSetting(sif, m_ui.notificationScale, "Achievements", "NotificationScale", Pcsx2Config::AchievementsOptions::DEFAULT_NOTIFICATION_SCALE);
+	SettingWidgetBinder::BindWidgetToIntSetting(sif, m_ui.notificationOpacity, "Achievements", "NotificationOpacity", Pcsx2Config::AchievementsOptions::DEFAULT_NOTIFICATION_OPACITY);
 	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.overlays, "Achievements", "Overlays", true);
 	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.leaderboardOverlays, "Achievements", "LBOverlays", true);
 	SettingWidgetBinder::BindWidgetToIntSetting(sif, m_ui.overlayPosition, "Achievements", "OverlayPosition", static_cast<int>(AchievementOverlayPosition::BottomRight));
@@ -50,7 +61,12 @@ AchievementSettingsWidget::AchievementSettingsWidget(SettingsWindow* settings_di
 	SettingWidgetBinder::BindWidgetToAudioFileSetting(sif, m_ui.notificationSoundPath, m_ui.notificationSoundBrowse, m_ui.notificationSoundOpen, m_ui.notificationSoundReset, "Achievements", "InfoSoundName", Path::Combine(EmuFolders::Resources, DEFAULT_INFO_SOUND_NAME), qApp->translate("AchievementSettingsWidget", AUDIO_FILE_FILTER), true, false);
 	SettingWidgetBinder::BindWidgetToAudioFileSetting(sif, m_ui.unlockSoundPath, m_ui.unlockSoundBrowse, m_ui.unlockSoundOpen, m_ui.unlockSoundReset, "Achievements", "UnlockSoundName", Path::Combine(EmuFolders::Resources, DEFAULT_UNLOCK_SOUND_NAME), qApp->translate("AchievementSettingsWidget", AUDIO_FILE_FILTER), true, false);
 	SettingWidgetBinder::BindWidgetToAudioFileSetting(sif, m_ui.lbSoundPath, m_ui.lbSoundBrowse, m_ui.lbSoundOpen, m_ui.lbSoundReset, "Achievements", "LBSubmitSoundName", Path::Combine(EmuFolders::Resources, DEFAULT_LBSUBMIT_SOUND_NAME), qApp->translate("AchievementSettingsWidget", AUDIO_FILE_FILTER), true, false);
+	SettingWidgetBinder::BindWidgetToAudioFileSetting(sif, m_ui.completeSoundPath, m_ui.completeSoundBrowse, m_ui.completeSoundOpen, m_ui.completeSoundReset, "Achievements", "CompleteSoundName", Path::Combine(EmuFolders::Resources, DEFAULT_COMPLETE_SOUND_NAME), qApp->translate("AchievementSettingsWidget", AUDIO_FILE_FILTER), true, false);
 
+	dialog()->registerWidgetHelp(m_ui.completeSound, tr("Set Completion Sound"), tr("Checked"), tr("Plays a sound effect when every achievement of a game or subset is unlocked."));
+	dialog()->registerWidgetHelp(m_ui.completeSoundPath, tr("Set Completion Sound Path"), tr("Default"), tr("Custom audio file to play when every achievement of a game or subset is unlocked."));
+	dialog()->registerWidgetHelp(m_ui.notificationScale, tr("Notification Size"), tr("100%"), tr("Changes how large the achievement/leaderboard popups are."));
+	dialog()->registerWidgetHelp(m_ui.notificationOpacity, tr("Notification Opacity"), tr("100%"), tr("Changes how much of the game can be seen through the achievement/leaderboard popups."));
 	dialog()->registerWidgetHelp(m_ui.enable, tr("Enable Achievements"), tr("Unchecked"), tr("When enabled and logged in, PCSX2 will scan for achievements on startup."));
 	dialog()->registerWidgetHelp(m_ui.hardcoreMode, tr("Enable Hardcore Mode"), tr("Unchecked"), tr("\"Challenge\" mode for achievements, including leaderboard tracking. Disables save state, cheats, and slowdown functions."));
 	dialog()->registerWidgetHelp(m_ui.achievementNotifications, tr("Show Achievement Notifications"), tr("Checked"), tr("Displays popup messages on events such as achievement unlocks and game completion."));
@@ -82,6 +98,10 @@ AchievementSettingsWidget::AchievementSettingsWidget(SettingsWindow* settings_di
 	connect(m_ui.notificationSound, &QCheckBox::checkStateChanged, this, &AchievementSettingsWidget::updateEnableState);
 	connect(m_ui.unlockSound, &QCheckBox::checkStateChanged, this, &AchievementSettingsWidget::updateEnableState);
 	connect(m_ui.lbSound, &QCheckBox::checkStateChanged, this, &AchievementSettingsWidget::updateEnableState);
+	connect(m_ui.completeSound, &QCheckBox::checkStateChanged, this, &AchievementSettingsWidget::updateEnableState);
+	connect(m_ui.previewUnlock, &QPushButton::clicked, this, [this]() { showPreview(Achievements::PreviewType::Unlock); });
+	connect(m_ui.previewComplete, &QPushButton::clicked, this, [this]() { showPreview(Achievements::PreviewType::Complete); });
+	connect(m_ui.previewLeaderboard, &QPushButton::clicked, this, [this]() { showPreview(Achievements::PreviewType::Leaderboard); });
 	connect(m_ui.overlays, &QCheckBox::checkStateChanged, this, &AchievementSettingsWidget::updateEnableState);
 	connect(m_ui.achievementNotificationsDuration, &QSlider::valueChanged, this, &AchievementSettingsWidget::onAchievementsNotificationDurationSliderChanged);
 	connect(m_ui.resetAchievementNotificationsDuration, &QToolButton::clicked, this, &AchievementSettingsWidget::onAchievementsNotificationDurationSliderChanged);
@@ -128,6 +148,7 @@ void AchievementSettingsWidget::updateEnableState()
 	const bool info = enabled && sound && dialog()->getEffectiveBoolValue("Achievements", "InfoSound", true);
 	const bool unlock = enabled && sound && dialog()->getEffectiveBoolValue("Achievements", "UnlockSound", true);
 	const bool lbsound = enabled && sound && dialog()->getEffectiveBoolValue("Achievements", "LBSubmitSound", true);
+	const bool complete = enabled && sound && dialog()->getEffectiveBoolValue("Achievements", "CompleteSound", true);
 
 	m_ui.hardcoreMode->setEnabled(enabled);
 	m_ui.achievementNotifications->setEnabled(enabled);
@@ -156,6 +177,11 @@ void AchievementSettingsWidget::updateEnableState()
 		m_ui.lbSoundBrowse->setEnabled(lbsound);
 		m_ui.lbSoundReset->setEnabled(lbsound);
 		m_ui.lbSound->setEnabled(enabled);
+		m_ui.completeSoundPath->setEnabled(complete);
+		m_ui.completeSoundOpen->setEnabled(complete);
+		m_ui.completeSoundBrowse->setEnabled(complete);
+		m_ui.completeSoundReset->setEnabled(complete);
+		m_ui.completeSound->setEnabled(enabled);
 	}
 
 	m_ui.soundEffects->setEnabled(enabled);
@@ -171,6 +197,10 @@ void AchievementSettingsWidget::updateEnableState()
 	m_ui.overlayPositionLabel->setEnabled(overlays_enabled);
 	m_ui.notificationPosition->setEnabled(notifications_enabled);
 	m_ui.notificationPositionLabel->setEnabled(notifications_enabled);
+	m_ui.notificationScale->setEnabled(notifications_enabled);
+	m_ui.notificationScaleLabel->setEnabled(notifications_enabled);
+	m_ui.notificationOpacity->setEnabled(notifications_enabled);
+	m_ui.notificationOpacityLabel->setEnabled(notifications_enabled);
 
 	m_ui.encoreMode->setEnabled(enabled);
 	m_ui.spectatorMode->setEnabled(enabled);
@@ -215,6 +245,105 @@ void AchievementSettingsWidget::onLeaderboardsNotificationDurationSliderChanged(
 	const float duration = dialog()->getEffectiveFloatValue("Achievements", "LeaderboardsDuration",
 		Pcsx2Config::AchievementsOptions::DEFAULT_LEADERBOARD_DURATION);
 	m_ui.leaderboardNotificationsDurationLabel->setText(tr("%n seconds", nullptr, static_cast<int>(duration)));
+}
+
+/// Draws the popup on the desktop when no game or Big Picture window is there to draw it.
+/// Follows the look of ImGuiFullscreen::DrawNotifications().
+static void ShowDesktopPreview(QWidget* parent, const QString& title, const QString& text, bool highlight, int scale_percent,
+	int opacity_percent, int position, int duration_ms)
+{
+	static QPointer<QFrame> s_popup;
+	delete s_popup;
+
+	const double scale = (scale_percent / 100.0) * (highlight ? 1.25 : 1.0);
+	const auto scaled = [scale](double value) { return static_cast<int>(value * scale); };
+
+	QFrame* popup = new QFrame(parent, Qt::ToolTip | Qt::FramelessWindowHint | Qt::WindowTransparentForInput);
+	s_popup = popup;
+	popup->setAttribute(Qt::WA_DeleteOnClose);
+	popup->setAttribute(Qt::WA_ShowWithoutActivating);
+	popup->setObjectName(QStringLiteral("achievementPreview"));
+	popup->setStyleSheet(QStringLiteral("#achievementPreview { background: #212121; border: %1px solid %2; }"
+										"QLabel { color: white; background: transparent; }")
+			.arg(highlight ? 2 : 1)
+			.arg(highlight ? QStringLiteral("#e8b92f") : QStringLiteral("#484848")));
+
+	QHBoxLayout* layout = new QHBoxLayout(popup);
+	layout->setContentsMargins(scaled(14), scaled(8), scaled(14), scaled(8));
+	layout->setSpacing(scaled(8));
+
+	const int badge_size = scaled(highlight ? 48 : 36);
+	QLabel* badge = new QLabel(popup);
+	badge->setPixmap(QIcon(QStringLiteral("%1/icons/AppIconLarge.png").arg(QString::fromStdString(EmuFolders::Resources)))
+			.pixmap(QSize(badge_size, badge_size)));
+	layout->addWidget(badge);
+
+	QVBoxLayout* text_layout = new QVBoxLayout();
+	text_layout->setSpacing(scaled(3));
+	const auto add_label = [&](const QString& label_text, double pixels) {
+		QLabel* label = new QLabel(label_text, popup);
+		QFont font(label->font());
+		font.setPixelSize(std::max(scaled(pixels), 6));
+		label->setFont(font);
+		text_layout->addWidget(label);
+		return label;
+	};
+	QLabel* title_label = add_label(title, 18);
+	if (highlight)
+		title_label->setStyleSheet(QStringLiteral("color: #ffd85c;"));
+	add_label(text, 13);
+	layout->addLayout(text_layout);
+
+	popup->setWindowOpacity(opacity_percent / 100.0);
+	popup->adjustSize();
+
+	// Same nine places as in a game, but on the screen that has the settings window.
+	const int cell = std::clamp(position - 1, 0, 8);
+	const QRect area = parent->screen()->availableGeometry().adjusted(20, 20, -20, -20);
+	const int x = area.left() + ((area.width() - popup->width()) * (cell % 3)) / 2;
+	const int y = area.top() + ((area.height() - popup->height()) * (cell / 3)) / 2;
+	popup->move(x, y);
+	popup->show();
+	QTimer::singleShot(duration_ms, popup, &QWidget::close);
+}
+
+void AchievementSettingsWidget::showPreview(Achievements::PreviewType type)
+{
+	// Paused games don't draw new frames, so the popup would only show up later.
+	const bool in_game = (QtHost::IsVMValid() && !QtHost::IsVMPaused()) || g_emu_thread->isRunningFullscreenUI();
+
+	// Goes through the CPU thread, so that a setting which was just changed is already in use.
+	Host::RunOnCPUThread([type]() { Achievements::ShowPreview(type); });
+
+	const int position = dialog()->getEffectiveIntValue("Achievements", "NotificationPosition", static_cast<int>(OsdOverlayPos::TopLeft));
+	if (in_game || position == static_cast<int>(OsdOverlayPos::None))
+		return;
+
+	QString title, text;
+	int duration = dialog()->getEffectiveIntValue("Achievements", "NotificationsDuration",
+		Pcsx2Config::AchievementsOptions::DEFAULT_NOTIFICATION_DURATION);
+	switch (type)
+	{
+		case Achievements::PreviewType::Complete:
+			title = tr("Mastered Sample Game");
+			text = tr("50 achievements, 400 points");
+			duration = 20;
+			break;
+		case Achievements::PreviewType::Leaderboard:
+			title = tr("Sample Leaderboard");
+			text = tr("Your Time: 1:23.45 (Submitting)");
+			duration = dialog()->getEffectiveIntValue("Achievements", "LeaderboardsDuration",
+				Pcsx2Config::AchievementsOptions::DEFAULT_LEADERBOARD_DURATION);
+			break;
+		case Achievements::PreviewType::Unlock:
+		default:
+			title = tr("Sample Achievement");
+			text = tr("This is how an unlocked achievement will look.");
+			break;
+	}
+
+	ShowDesktopPreview(QtUtils::GetRootWidget(this), title, text, type == Achievements::PreviewType::Complete, m_ui.notificationScale->value(),
+		m_ui.notificationOpacity->value(), position, duration * 1000);
 }
 
 void AchievementSettingsWidget::updateLoginState()

@@ -116,6 +116,7 @@ namespace ImGuiFullscreen
 	static bool s_enum_choice_button_set = false;
 
 	static bool s_input_dialog_open = false;
+	static bool s_input_dialog_needs_focus = false;
 	static std::string s_input_dialog_title;
 	static std::string s_input_dialog_message;
 	static std::string s_input_dialog_caption;
@@ -180,11 +181,14 @@ namespace ImGuiFullscreen
 		float duration;
 		float target_y;
 		float last_y;
+		bool highlight;
 	};
 
 	static std::vector<Notification> s_notifications;
 	static float s_notification_vertical_position = 0.15f;
 	static float s_notification_vertical_direction = 1.0f;
+	static float s_notification_scale = 1.0f;
+	static float s_notification_opacity = 1.0f;
 	static float s_notification_horizontal_position = 0.0f; // 0.0 = left, 0.5 = center, 1.0 = right
 
 	static std::string s_toast_title;
@@ -2793,6 +2797,7 @@ void ImGuiFullscreen::OpenInputStringDialog(
 	std::string default_value, InputFilterType filter_type)
 {
 	s_input_dialog_open = true;
+	s_input_dialog_needs_focus = true;
 	s_input_dialog_title = std::move(title);
 	s_input_dialog_message = std::move(message);
 	s_input_dialog_caption = std::move(caption);
@@ -2870,12 +2875,17 @@ void ImGuiFullscreen::DrawInputDialog()
 			return 0;
 		};
 
-		ImGuiInputTextFlags flags = ImGuiInputTextFlags_None;
+		ImGuiInputTextFlags flags = ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll;
 		if (s_input_dialog_filter_type != InputFilterType::None)
 			flags |= ImGuiInputTextFlags_CallbackCharFilter;
 
-		if (s_focus_reset_queued != FocusResetType::None)
-			ImGui::SetKeyboardFocusHere();
+		// Lets you type right away. Controllers can still move to the buttons first.
+		if (s_input_dialog_needs_focus && !ImGui::IsWindowAppearing())
+		{
+			if (!IsGamepadInputSource())
+				ImGui::SetKeyboardFocusHere();
+			s_input_dialog_needs_focus = false;
+		}
 
 		ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, LayoutScale(LAYOUT_FRAME_ROUNDING));
 		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, LayoutScale(12.0f, 10.0f));
@@ -2886,9 +2896,11 @@ void ImGuiFullscreen::DrawInputDialog()
 		ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.4f, 0.4f, 0.4f, 1.0f));
 		ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
 
-		ImGui::InputText("##input", &s_input_dialog_text, flags,
+		const bool enter_pressed = ImGui::InputText("##input", &s_input_dialog_text, flags,
 			(s_input_dialog_filter_type != InputFilterType::None) ? input_callback : nullptr,
 			(s_input_dialog_filter_type != InputFilterType::None) ? static_cast<void*>(&s_input_dialog_filter_type) : nullptr);
+		if (ImGui::IsItemDeactivated() && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+			is_open = false;
 
 		ImGui::PopStyleColor(5);
 		ImGui::PopStyleVar(3);
@@ -2897,7 +2909,7 @@ void ImGuiFullscreen::DrawInputDialog()
 
 		const bool ok_enabled = !s_input_dialog_text.empty();
 
-		if (ActiveButton(s_input_dialog_ok_text.c_str(), false, ok_enabled) && ok_enabled)
+		if ((ActiveButton(s_input_dialog_ok_text.c_str(), false, ok_enabled) || enter_pressed) && ok_enabled)
 		{
 			// have to move out in case they open another dialog in the callback
 			InputStringDialogCallback cb(std::move(s_input_dialog_callback));
@@ -3108,6 +3120,12 @@ void ImGuiFullscreen::SetNotificationVerticalPosition(float position, float dire
 	s_notification_vertical_direction = direction;
 }
 
+void ImGuiFullscreen::SetNotificationStyle(float scale, float opacity)
+{
+	s_notification_scale = scale;
+	s_notification_opacity = opacity;
+}
+
 void ImGuiFullscreen::SetNotificationPosition(float horizontal_position, float vertical_position, float direction)
 {
 	s_notification_horizontal_position = horizontal_position;
@@ -3245,7 +3263,7 @@ void ImGuiFullscreen::DrawProgressDialogs(ImVec2& position, float spacing)
 //////////////////////////////////////////////////////////////////////////
 
 void ImGuiFullscreen::AddNotification(std::string key, float duration, std::string title, std::string text,
-	std::string image_path)
+	std::string image_path, bool highlight)
 {
 	const Common::Timer::Value current_time = Common::Timer::GetCurrentValue();
 
@@ -3259,6 +3277,7 @@ void ImGuiFullscreen::AddNotification(std::string key, float duration, std::stri
 				it->title = std::move(title);
 				it->text = std::move(text);
 				it->badge_path = std::move(image_path);
+				it->highlight = highlight;
 
 				// Don't fade it in again
 				const float time_passed =
@@ -3280,6 +3299,7 @@ void ImGuiFullscreen::AddNotification(std::string key, float duration, std::stri
 	notif.move_time = current_time;
 	notif.target_y = -1.0f;
 	notif.last_y = -1.0f;
+	notif.highlight = highlight;
 	s_notifications.push_back(std::move(notif));
 }
 
@@ -3294,25 +3314,8 @@ void ImGuiFullscreen::DrawNotifications(ImVec2& position, float spacing)
 		return;
 
 	static constexpr float MOVE_DURATION = 0.5f;
+	static constexpr float HIGHLIGHT_SCALE = 1.25f;
 	const Common::Timer::Value current_time = Common::Timer::GetCurrentValue();
-
-	const float horizontal_padding = ImGuiFullscreen::LayoutScale(20.0f);
-	const float vertical_padding = ImGuiFullscreen::LayoutScale(10.0f);
-	const float horizontal_spacing = ImGuiFullscreen::LayoutScale(10.0f);
-	const float vertical_spacing = ImGuiFullscreen::LayoutScale(4.0f);
-	const float badge_size = ImGuiFullscreen::LayoutScale(48.0f);
-	const float min_width = ImGuiFullscreen::LayoutScale(200.0f);
-	const float max_width = ImGuiFullscreen::LayoutScale(800.0f);
-	const float shadow_size = ImGuiFullscreen::LayoutScale(4.0f);
-	const float rounding = ImGuiFullscreen::LayoutScale(4.0f);
-
-	const std::pair<ImFont*, float> title_font = ImGuiFullscreen::g_large_font;
-	const std::pair<ImFont*, float> text_font = ImGuiFullscreen::g_medium_font;
-
-	const u32 toast_background_color = IM_COL32(0x21, 0x21, 0x21, 255);
-	const u32 toast_border_color = IM_COL32(0x48, 0x48, 0x48, 255);
-	const u32 toast_title_color = IM_COL32(0xff, 0xff, 0xff, 255);
-	const u32 toast_text_color = IM_COL32(0xff, 0xff, 0xff, 255);
 
 	for (u32 index = 0; index < static_cast<u32>(s_notifications.size());)
 	{
@@ -3323,6 +3326,26 @@ void ImGuiFullscreen::DrawNotifications(ImVec2& position, float spacing)
 			s_notifications.erase(s_notifications.begin() + index);
 			continue;
 		}
+
+		const float scale = s_notification_scale * (notif.highlight ? HIGHLIGHT_SCALE : 1.0f);
+		const float horizontal_padding = ImGuiFullscreen::LayoutScale(20.0f * scale);
+		const float vertical_padding = ImGuiFullscreen::LayoutScale(10.0f * scale);
+		const float horizontal_spacing = ImGuiFullscreen::LayoutScale(10.0f * scale);
+		const float vertical_spacing = ImGuiFullscreen::LayoutScale(4.0f * scale);
+		const float badge_size = ImGuiFullscreen::LayoutScale((notif.highlight ? 64.0f : 48.0f) * scale);
+		const float min_width = ImGuiFullscreen::LayoutScale(200.0f * scale);
+		const float max_width =
+			std::min(ImGuiFullscreen::LayoutScale(800.0f * scale), ImGui::GetIO().DisplaySize.x - ImGuiFullscreen::LayoutScale(20.0f));
+		const float shadow_size = ImGuiFullscreen::LayoutScale(4.0f * scale);
+		const float rounding = ImGuiFullscreen::LayoutScale(4.0f * scale);
+
+		const std::pair<ImFont*, float> title_font(ImGuiFullscreen::g_large_font.first, ImGuiFullscreen::g_large_font.second * scale);
+		const std::pair<ImFont*, float> text_font(ImGuiFullscreen::g_medium_font.first, ImGuiFullscreen::g_medium_font.second * scale);
+
+		const u32 toast_background_color = IM_COL32(0x21, 0x21, 0x21, 255);
+		const u32 toast_border_color = notif.highlight ? IM_COL32(0xe8, 0xb9, 0x2f, 255) : IM_COL32(0x48, 0x48, 0x48, 255);
+		const u32 toast_title_color = notif.highlight ? IM_COL32(0xff, 0xd8, 0x5c, 255) : IM_COL32(0xff, 0xff, 0xff, 255);
+		const u32 toast_text_color = IM_COL32(0xff, 0xff, 0xff, 255);
 
 		const bool has_badge = !notif.badge_path.empty();
 		const float effective_badge_size = has_badge ? badge_size : 0.0f;
@@ -3349,6 +3372,7 @@ void ImGuiFullscreen::DrawNotifications(ImVec2& position, float spacing)
 			opacity = static_cast<u8>(std::min((notif.duration - time_passed) / NOTIFICATION_FADE_OUT_TIME, 1.0f) * 255.0f);
 		else
 			opacity = 255;
+		opacity = static_cast<u8>(static_cast<float>(opacity) * s_notification_opacity);
 
 		const float expected_y = position.y - ((s_notification_vertical_direction < 0.0f) ? box_height : 0.0f);
 		float actual_y = notif.last_y;
@@ -3393,7 +3417,7 @@ void ImGuiFullscreen::DrawNotifications(ImVec2& position, float spacing)
 			ImVec2(box_max.x + shadow_size, box_max.y + shadow_size),
 			IM_COL32(20, 20, 20, (180 * opacity) / 255u), rounding, ImDrawFlags_RoundAll);
 		dl->AddRectFilled(box_min, box_max, background_color, rounding, ImDrawFlags_RoundAll);
-		dl->AddRect(box_min, box_max, border_color, rounding, ImGuiFullscreen::LayoutScale(1.0f), ImDrawFlags_RoundAll);
+		dl->AddRect(box_min, box_max, border_color, rounding, ImGuiFullscreen::LayoutScale(notif.highlight ? 2.0f : 1.0f), ImDrawFlags_RoundAll);
 
 		if (has_badge)
 		{

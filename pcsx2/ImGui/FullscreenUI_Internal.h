@@ -8,6 +8,7 @@
 
 #include "common/Timer.h"
 #include "Input/InputManager.h"
+#include "VMManager.h"
 
 #include <thread>
 
@@ -159,6 +160,7 @@ namespace FullscreenUI
 		GameListSettings,
 		Settings,
 		PauseMenu,
+		QuickMenu,
 		Achievements,
 		Leaderboards,
 	};
@@ -239,6 +241,10 @@ namespace FullscreenUI
 	void PauseForMenuOpen(bool set_pause_menu_open);
 	void ClosePauseMenu();
 	void OpenPauseSubMenu(PauseSubMenu submenu);
+	void SwitchToQuickMenu();
+	void CloseQuickMenu();
+	void ResetQuickMenu();
+	void DrawQuickMenu();
 	void DrawLandingTemplate(ImVec2* menu_pos, ImVec2* menu_size);
 	void DrawLandingWindow();
 	void DrawStartGameWindow();
@@ -266,6 +272,7 @@ namespace FullscreenUI
 	inline bool s_initialized = false;
 	inline bool s_tried_to_initialize = false;
 	inline bool s_pause_menu_was_open = false;
+	inline bool s_quick_menu_was_open = false;
 	inline bool s_was_paused_on_quick_menu_open = false;
 	inline bool s_about_window_open = false;
 
@@ -348,11 +355,14 @@ namespace FullscreenUI
 		std::string summary;
 		std::string path;
 		std::unique_ptr<GSTexture> preview_texture;
+		bool preview_loaded = false;
 		time_t timestamp;
 		s32 slot;
 	};
 
 	void InitializePlaceholderSaveStateListEntry(SaveStateListEntry* li, s32 slot);
+	void InitializeSaveStateListEntry(SaveStateListEntry* li, VMManager::SaveStateInfo state);
+	void LoadSaveStateListEntryPreview(SaveStateListEntry* li);
 	bool InitializeSaveStateListEntry(
 		SaveStateListEntry* li, const std::string& title, const std::string& serial, u32 crc, s32 slot, bool backup = false);
 	void ClearSaveStateEntryList();
@@ -366,7 +376,11 @@ namespace FullscreenUI
 	void DoLoadState(std::string path, std::optional<s32> slot, bool backup);
 	void DoSaveState(s32 slot);
 
+	/// How many previews the save state selector keeps in memory.
+	static constexpr u32 MAX_SAVE_STATE_PREVIEWS = 48;
+
 	inline std::vector<SaveStateListEntry> s_save_state_selector_slots;
+	inline s32 s_save_state_selector_focus_index = 0;
 	inline std::string s_save_state_selector_game_path;
 	inline s32 s_save_state_selector_submenu_index = -1;
 	inline bool s_save_state_selector_open = false;

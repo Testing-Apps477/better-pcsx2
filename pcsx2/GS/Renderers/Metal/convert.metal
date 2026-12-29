@@ -568,12 +568,67 @@ fragment half4 ps_imgui(ImGuiShaderData data [[stage_in]], texture2d<half> textu
 	return data.c * texture.sample(s, data.t);
 }
 
-fragment float4 ps_shadeboost(float4 p [[position]], DirectReadTextureIn<float> tex, constant float4& cb [[buffer(GSMTLBufferIndexUniforms)]])
+// Additional effects, the same as in the other renderers.
+// Values, 0.0 is off and 1.0 is the maximum. These need proper testing in more games.
+static float3 ApplyBloom(float3 color, float2 uv, texture2d<float> tex, float4 effects)
 {
-	const float brt = cb.x;
-	const float con = cb.y;
-	const float sat = cb.z;
-	const float gam = cb.w;
+	constexpr sampler smp(coord::normalized, filter::linear, address::clamp_to_edge);
+	// Average of the bright pixels around this one, on a spiral so that it is smooth with a single pass.
+	float3 sum = float3(0.0, 0.0, 0.0);
+	float total_weight = 0.0;
+	for (int i = 0; i < 48; i++)
+	{
+		float dist = (float(i) + 0.5) / 48.0;
+		float angle = float(i) * 2.3999632;
+		float3 s = tex.sample(smp, uv + float2(cos(angle) * 0.03, sin(angle) * 0.04) * sqrt(dist), level(0.0)).rgb;
+		float weight = exp(-2.5 * dist);
+		sum += s * (clamp((max(s.r, max(s.g, s.b)) - 0.55) / 0.45, 0.0, 1.0) * weight);
+		total_weight += weight;
+	}
+	return color + sum * (1.2 * effects.z / total_weight);
+}
+
+static float3 FilmicCurve(float3 x)
+{
+	return (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+}
+
+static float3 ApplyToneMapping(float3 color, float4 effects)
+{
+	float3 linear_color = pow(max(color, float3(0.0, 0.0, 0.0)), float3(2.2, 2.2, 2.2));
+	float3 mapped = FilmicCurve(linear_color * 0.6) / FilmicCurve(float3(0.6, 0.6, 0.6));
+	return mix(color, pow(mapped, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2)), effects.w);
+}
+
+static float3 ApplyVibrance(float3 color, float4 effects)
+{
+	// Raises the saturation of dull colors more than that of colors which are strong already.
+	float luma = dot(color, float3(0.2125, 0.7154, 0.0721));
+	float saturation = max(color.r, max(color.g, color.b)) - min(color.r, min(color.g, color.b));
+	return mix(float3(luma, luma, luma), color, 1.0 + effects.x * (1.0 - clamp(saturation, 0.0, 1.0)));
+}
+
+static float3 ApplyVignette(float3 color, float2 uv, float4 effects)
+{
+	float dist = length(uv - float2(0.5, 0.5)) * 1.4142135;
+	return color * (1.0 - effects.y * smoothstep(0.35, 1.1, dist));
+}
+
+fragment float4 ps_shadeboost(float4 p [[position]], texture2d<float> tex [[texture(GSMTLTextureIndexNonHW)]], constant float4* cb [[buffer(GSMTLBufferIndexUniforms)]])
+{
+	const float brt = cb[0].x;
+	const float con = cb[0].y;
+	const float sat = cb[0].z;
+	const float gam = cb[0].w;
+	const float4 effects = cb[1];
+	const float2 uv = p.xy / float2(tex.get_width(), tex.get_height());
+
+	float3 c = tex.read(uint2(p.xy)).rgb;
+	if (effects.z > 0.0)
+		c = ApplyBloom(c, uv, tex, effects);
+	if (effects.w > 0.0)
+		c = ApplyToneMapping(c, effects);
+
 	// Increase or decrease these values to adjust r, g and b color channels separately
 	const float AvgLumR = 0.5;
 	const float AvgLumG = 0.5;
@@ -582,13 +637,18 @@ fragment float4 ps_shadeboost(float4 p [[position]], DirectReadTextureIn<float> 
 	const float3 LumCoeff = float3(0.2125, 0.7154, 0.0721);
 
 	float3 AvgLumin = float3(AvgLumR, AvgLumG, AvgLumB);
-	float3 brtColor = tex.read(p).rgb * brt;
+	float3 brtColor = c * brt;
 	float dot_intensity = dot(brtColor, LumCoeff);
 	float3 intensity = float3(dot_intensity, dot_intensity, dot_intensity);
 	float3 satColor = mix(intensity, brtColor, sat);
 	float3 conColor = mix(AvgLumin, satColor, con);
 
 	float3 csb = pow(conColor, float3(1.0 / gam));
+
+	if (effects.x > 0.0)
+		csb = ApplyVibrance(csb, effects);
+	if (effects.y > 0.0)
+		csb = ApplyVignette(csb, uv, effects);
 
 	return float4(csb, 1);
 }

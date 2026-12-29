@@ -163,6 +163,9 @@ class InputSource;
 
 namespace InputManager
 {
+	/// Hotkeys with a single button only work while this button on the same device is held, if it is set.
+	static constexpr const char* HOTKEY_HOLD_BUTTON_NAME = "HoldToEnable";
+
 	/// Minimum interval between vibration updates when the effect is continuous.
 	static constexpr double VIBRATION_UPDATE_INTERVAL_SECONDS = 0.5; // 500ms
 
@@ -238,6 +241,9 @@ namespace InputManager
 
 	/// Enumerates available vibration motors at the time of call.
 	std::vector<InputBindingKey> EnumerateMotors();
+
+	/// Replaces the hotkeys of a controller with the usual layout, where Select is held for all of them.
+	bool SetControllerHotkeys(SettingsInterface& si, const std::string_view device);
 
 	/// Retrieves bindings that match the generic bindings for the specified device.
 	using GenericInputBindingMapping = std::vector<std::pair<GenericInputBinding, std::string>>;

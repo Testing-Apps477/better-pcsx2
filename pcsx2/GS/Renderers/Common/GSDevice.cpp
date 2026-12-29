@@ -255,7 +255,7 @@ GSDevice::GSDevice()
 GSDevice::~GSDevice()
 {
 	// should've been cleaned up in Destroy()
-	pxAssert(m_pool[0].empty() && m_pool[1].empty() && !m_merge && !m_weavebob && !m_blend && !m_mad && !m_target_tmp && !m_cas && !m_blur);
+	pxAssert(m_pool[0].empty() && m_pool[1].empty() && !m_merge && !m_weavebob && !m_blend && !m_mad && !m_target_tmp && !m_post_process_tmp && !m_cas && !m_blur);
 }
 
 const char* GSDevice::RenderAPIToString(RenderAPI api)
@@ -1010,6 +1010,7 @@ void GSDevice::ClearCurrent()
 	delete m_blend;
 	delete m_mad;
 	delete m_target_tmp;
+	delete m_post_process_tmp;
 	delete m_cas;
 	delete m_blur;
 
@@ -1018,6 +1019,8 @@ void GSDevice::ClearCurrent()
 	m_blend = nullptr;
 	m_mad = nullptr;
 	m_target_tmp = nullptr;
+	m_post_process_tmp = nullptr;
+	m_post_process_source = nullptr;
 	m_cas = nullptr;
 	m_blur = nullptr;
 }
@@ -1098,10 +1101,35 @@ void GSDevice::Interlace(const GSVector2i& ds, int field, int mode, float yoffse
 	}
 }
 
+void GSDevice::BeginPostProcess()
+{
+	m_post_process_source = m_current;
+}
+
+bool GSDevice::RestorePostProcessSource()
+{
+	if (!m_post_process_source)
+		return false;
+
+	m_current = m_post_process_source;
+	return true;
+}
+
+GSTexture*& GSDevice::GetPostProcessTarget()
+{
+	for (GSTexture** tex : {&m_target_tmp, &m_merge})
+	{
+		if (!*tex || (*tex != m_current && *tex != m_post_process_source))
+			return *tex;
+	}
+
+	return m_post_process_tmp;
+}
+
 void GSDevice::FXAA()
 {
 	// Combining FXAA+ShadeBoost can't share the same target.
-	GSTexture*& dTex = (m_current == m_target_tmp) ? m_merge : m_target_tmp;
+	GSTexture*& dTex = GetPostProcessTarget();
 	if (ResizeRenderTarget(&dTex, m_current->GetWidth(), m_current->GetHeight(), false, false))
 	{
 		DoFXAA(m_current, dTex);
@@ -1111,24 +1139,28 @@ void GSDevice::FXAA()
 
 void GSDevice::ShadeBoost()
 {
-	if (ResizeRenderTarget(&m_target_tmp, m_current->GetWidth(), m_current->GetHeight(), false, false))
+	GSTexture*& dTex = GetPostProcessTarget();
+	if (ResizeRenderTarget(&dTex, m_current->GetWidth(), m_current->GetHeight(), false, false))
 	{
 		// predivide to avoid the divide (multiply) in the shader
-		const GSVector4 params(
+		const float params[NUM_SHADEBOOST_CONSTANTS] = {
 			static_cast<float>(GSConfig.ShadeBoost_Brightness) * (1.0f / 50.0f),
 			static_cast<float>(GSConfig.ShadeBoost_Contrast) * (1.0f / 50.0f),
 			static_cast<float>(GSConfig.ShadeBoost_Saturation) * (1.0f / 50.0f),
-			static_cast<float>(GSConfig.ShadeBoost_Gamma) * (1.0f / 50.0f));
+			static_cast<float>(GSConfig.ShadeBoost_Gamma) * (1.0f / 50.0f),
+			static_cast<float>(GSConfig.ShadeBoost_Vibrance) * (1.0f / 100.0f),
+			static_cast<float>(GSConfig.ShadeBoost_Vignette) * (1.0f / 100.0f),
+			static_cast<float>(GSConfig.ShadeBoost_Bloom) * (1.0f / 100.0f),
+			static_cast<float>(GSConfig.ShadeBoost_ToneMapping) * (1.0f / 100.0f)};
 
-		DoShadeBoost(m_current, m_target_tmp, params.v);
-
-		m_current = m_target_tmp;
+		DoShadeBoost(m_current, dTex, params);
+		m_current = dTex;
 	}
 }
 
 void GSDevice::Resize(int width, int height)
 {
-	GSTexture*& dTex = (m_current == m_target_tmp) ? m_merge : m_target_tmp;
+	GSTexture*& dTex = GetPostProcessTarget();
 	GSVector2i s = m_current->GetSize();
 	int multiplier = 1;
 

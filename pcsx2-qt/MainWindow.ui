@@ -124,6 +124,7 @@
     <addaction name="actionDiscordServer"/>
     <addaction name="separator"/>
     <addaction name="actionCheckForUpdates"/>
+    <addaction name="actionCheckOfficialRelease"/>
     <addaction name="separator"/>
     <addaction name="actionAboutQt"/>
     <addaction name="actionAbout"/>
@@ -563,6 +564,14 @@
    </property>
    <property name="text">
     <string>Check for &amp;Updates...</string>
+   </property>
+  </action>
+  <action name="actionCheckOfficialRelease">
+   <property name="icon">
+    <iconset theme="global-line"/>
+   </property>
+   <property name="text">
+    <string>Check &amp;Official PCSX2...</string>
    </property>
   </action>
   <action name="actionAboutQt">

@@ -11,6 +11,7 @@ class GSRenderer : public GSState
 {
 private:
 	bool Merge(int field);
+	void ApplyPostProcess(const GSVector2i& fs);
 	bool BeginPresentFrame(bool frame_skip);
 	void EndPresentFrame();
 
@@ -62,6 +63,9 @@ public:
 	void DumpSavedMetrics();
 	bool IsSavingMetrics();
 	void PresentCurrentFrame();
+
+	/// Applies the post-processing effects to the last frame again, for changing them while paused.
+	void ReapplyPostProcess();
 	bool BeginCapture(std::string filename, const GSVector2i& size = GSVector2i(0, 0));
 	void EndCapture();
 };
