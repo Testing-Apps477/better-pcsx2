@@ -1046,6 +1046,16 @@ static void DrawAchievementsPage()
 		FullscreenUI::OpenAchievementsWindow();
 	if (DrawRow(ICON_FA_STOPWATCH, FSUI_VSTR("Leaderboards"), {}, Achievements::HasLeaderboards()))
 		FullscreenUI::OpenLeaderboardsWindow();
+	if (DrawRow(ICON_FA_FILE_EXPORT, FSUI_VSTR("Export Achievement Rules"), {}, Achievements::HasAchievements()))
+	{
+		Error error;
+		const std::string path = Achievements::ExportRules(&error);
+		if (path.empty())
+			OpenInfoMessageDialog(FSUI_STR("Export Achievement Rules"), error.GetDescription());
+		else
+			ShowToast(FSUI_STR("Achievement rules saved"),
+				fmt::format("{}/{}", Path::GetFileName(Achievements::GetRulesFolder()), Path::GetFileName(path)));
+	}
 
 	const auto draw_toggle = [](const char* icon, const char* title, const char* key) {
 		bool value = Host::GetBaseBoolSettingValue("Achievements", key, true);
@@ -1432,6 +1442,8 @@ TRANSLATE_NOOP("FullscreenUI", "Show All States");
 TRANSLATE_NOOP("FullscreenUI", "Load Cheat File...");
 TRANSLATE_NOOP("FullscreenUI", "Show All");
 TRANSLATE_NOOP("FullscreenUI", "Achievement List");
+TRANSLATE_NOOP("FullscreenUI", "Export Achievement Rules");
+TRANSLATE_NOOP("FullscreenUI", "Achievement rules saved");
 TRANSLATE_NOOP("FullscreenUI", "Leaderboards");
 TRANSLATE_NOOP("FullscreenUI", "Resume Game");
 TRANSLATE_NOOP("FullscreenUI", "Full Pause Menu");

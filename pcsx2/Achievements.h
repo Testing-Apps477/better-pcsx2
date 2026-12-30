@@ -145,6 +145,13 @@ namespace Achievements
 	/// Should be called with the lock held.
 	std::string GetLoggedInUserBadgePath();
 
+	/// Folder for ExportRules().
+	std::string GetRulesFolder();
+
+	/// Saves what the achievements of the current game check as a file, and returns its path. Returns an empty string on failure.
+	/// It is the answer that the server already sent, so this doesn't ask for anything, or change anything in the account.
+	std::string ExportRules(Error* error);
+
 	/// Clears all cached state used to render the UI.
 	void ClearUIState();
 

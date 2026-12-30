@@ -18,7 +18,7 @@ This is a personal copy of PCSX2 with extra features. It isn't made or supported
 - **Hotkeys:** combinations don't reach the game, there is an optional button to hold, and new ones are confirmed with a button. "Use Controller Layout" sets up a whole controller.
 - **Controller profiles:** a profile can be chosen automatically by the controller which is connected.
 - **Cheats:** load a `.pnach` file directly, next to the current cheats or instead of them. Turn cheats on and off while playing, mark favorites, change their order, hide or remove them.
-- **Achievements:** any `.wav` or `.mp3` file as a sound, a separate look and sound for completing a set, size and opacity, and previews.
+- **Achievements:** any `.wav` or `.mp3` file as a sound, a separate look and sound for completing a set, size and opacity, and previews. "Export Achievement Rules" in the quick menu, or in the achievement settings, saves what each achievement of the running game checks to `achievement rules` in the PCSX2 folder in Documents.
 - **Updates:** Help > Check for Updates installs the newest release of this copy. Help > Check Official PCSX2 only tells what's new in the official one.
 
 ## Project Details
